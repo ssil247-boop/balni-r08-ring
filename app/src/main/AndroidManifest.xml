@@ -31,6 +31,9 @@
     <!-- 앱 태스크가 닫힌 뒤 감시 서비스를 다시 깨우는 알람(1.8). 정확한 알람을 못 쓰는 기기에서는
          알람 매니저의 '조금 늦게' 모드로 내려간다. -->
     <uses-permission android:name="android.permission.SCHEDULE_EXACT_ALARM" />
+    <!-- 1.9 자동 유지(Self-arm) — 로컬 adbd 로 `pm grant` 해 주면 이 권한으로 앱도 접근성 설정을
+         바로 되돌릴 수 있다(1.8 의 AccessibilityFixer). 선언이 있어야 pm grant 가 통한다. -->
+    <uses-permission android:name="android.permission.WRITE_SECURE_SETTINGS" />
 
     <!-- '앱 실행' 목록에 설치된 앱을 보여 주기 위한 최소 조회 범위 -->
     <queries>
@@ -86,6 +89,16 @@
             android:exported="false"
             android:foregroundServiceType="connectedDevice"
             android:stopWithTask="false" />
+
+        <!-- 1.9 — 셸 워치독이 앱을 깨우는 투명 Activity. 셸만 가지는 DUMP 권한으로 막아
+             다른 앱은 열지 못한다. 화면은 차지하지 않고 바로 finish 한다. -->
+        <activity
+            android:name=".service.WakeActivity"
+            android:exported="true"
+            android:excludeFromRecents="true"
+            android:noHistory="true"
+            android:permission="android.permission.DUMP"
+            android:theme="@android:style/Theme.NoDisplay" />
 
         <receiver
             android:name=".service.BootReceiver"

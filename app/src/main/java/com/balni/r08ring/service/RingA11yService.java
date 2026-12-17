@@ -109,6 +109,9 @@ public final class RingA11yService extends AccessibilityService {
         Log.i(TAG, "반지 접근성 서비스 시작");
         // 1.8 — 앱을 나갔다 와도 '언제 연결됐는지'를 안경에서 볼 수 있게 남긴다.
         RingDiagLog.event(this, "접근성 연결");
+        // 1.9 — 자동 유지(Self-arm)를 설치해 두었으면 연결 직후 셸 워치독 생존을 확인한다
+        // (펌웨어가 앱을 force-stop 한 뒤 접근성이 다시 붙는 시점이 재무장의 좋은 기회다).
+        SelfArmController.onServiceConnected(this);
     }
 
     @Override

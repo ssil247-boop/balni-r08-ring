@@ -120,12 +120,20 @@ public class RingSettingsTest {
     public void extrasListCoversEveryFeature() {
         RingSettings s = RingSettings.defaults();
         List<ExtraList.Row> rows = ExtraList.rows(s);
-        assertEquals(15, rows.size());
+        assertEquals(16, rows.size());
         assertEquals("안정", rows.get(0).value);
         assertEquals("꺼짐", rows.get(1).value);
         assertFalse(rows.get(2).enabled);
         assertEquals("켜짐", rows.get(4).value);
         assertEquals("가리기", rows.get(5).value);
+        // 1.9 — 맨 아래 진단 로그 바로 위에 '접근성 자동 유지 (Self-arm)' 실행 줄.
+        ExtraList.Row selfArm = rows.get(rows.size() - 2);
+        assertEquals(ExtraList.ID_SELF_ARM, selfArm.id);
+        assertEquals("접근성 자동 유지", selfArm.label);
+        assertEquals("Self-arm", selfArm.value);
+        assertTrue(selfArm.enabled);
+        assertTrue(ExtraList.isSelfArm(selfArm.id));
+        assertFalse("셀프암은 토글 대상이 아니다", ExtraList.activate(s, ExtraList.ID_SELF_ARM));
         // 1.8 — 맨 아래는 진단 로그(읽기 전용 실행 줄).
         ExtraList.Row diag = rows.get(rows.size() - 1);
         assertEquals(ExtraList.ID_DIAG, diag.id);

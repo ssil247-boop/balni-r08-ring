@@ -86,4 +86,66 @@ public class ServiceWiringTest {
         String block = code.substring(code.indexOf("ID_HEALTH_TEMP, \"체온 재기\""));
         assertTrue("맨 아래(마지막 줄)에 있어야 한다", block.contains("ID_DIAG"));
     }
+
+    // ------------------------------------------------------------ 1.9 자동 유지(Self-arm)
+
+    @Test
+    public void extrasListHasTheSelfArmRowJustAboveTheDiagnosticLog() throws IOException {
+        String code = source("src/main/java/com/balni/r08ring/core/ExtraList.java");
+        assertTrue(code.contains("ID_SELF_ARM"));
+        assertTrue("접근성 자동 유지 버튼 이름", code.contains("접근성 자동 유지"));
+        assertTrue("버튼 값 표시", code.contains("\"Self-arm\""));
+        assertTrue("실행 판정", code.contains("isSelfArm"));
+        int selfArm = code.indexOf("new Row(ID_SELF_ARM");
+        int diag = code.indexOf("new Row(ID_DIAG");
+        assertTrue("셀프암 줄이 있어야 한다", selfArm > 0);
+        assertTrue("진단 로그 줄은 맨 아래에 남는다", diag > selfArm);
+    }
+
+    @Test
+    public void mainActivityRunsSelfArmAndShowsTheResult() throws IOException {
+        String code = source("src/main/java/com/balni/r08ring/ui/MainActivity.java");
+        assertTrue("부가기능에서 셀프암을 실행한다", code.contains("ExtraList.isSelfArm(id)"));
+        assertTrue("SelfArmController.arm 을 부른다", code.contains("SelfArmController.arm(this"));
+        assertTrue("결과를 화면 한 줄에 보여 준다", code.contains("result.message"));
+        assertTrue("앱을 열 때 워치독 생존 확인", code.contains("SelfArmController.onLaunch(this)"));
+    }
+
+    @Test
+    public void bootReceiverAndAccessibilityServiceRecoverTheWatchdog() throws IOException {
+        assertTrue("재부팅 뒤 재무장", source("src/main/java/com/balni/r08ring/service/BootReceiver.java")
+                .contains("SelfArmController.onBoot(context)"));
+        assertTrue("접근성 연결 때 확인", source("src/main/java/com/balni/r08ring/service/RingA11yService.java")
+                .contains("SelfArmController.onServiceConnected(this)"));
+        assertTrue("감시 서비스가 꺼짐을 보면 백업 재무장", source(
+                        "src/main/java/com/balni/r08ring/service/RingKeepAliveService.java")
+                .contains("SelfArmController.requestAutoRearm"));
+    }
+
+    @Test
+    public void selfArmControllerInstallsOverLoopbackAndLogsToDiag() throws IOException {
+        String code = source("src/main/java/com/balni/r08ring/service/SelfArmController.java");
+        assertTrue("로컬 ADB 클라이언트로 셸 명령", code.contains("AdbLoopbackClient.shell("));
+        assertTrue("부트스트랩 명령으로 설치", code.contains("SelfArmPlan.bootstrapCommand("));
+        assertTrue("진단 로그에 남긴다", code.contains("RingDiagLog.event("));
+        assertTrue("재부팅 후 재시도 지연", code.contains("BOOT_DELAYS_MS"));
+        assertTrue("성공하면 무장 상태 저장", code.contains("KEY_ARMED"));
+        assertTrue("WRITE_SECURE_SETTINGS 이후 USB 디버깅 유지", code.contains("keepAdbAliveFromApp"));
+        assertTrue("이미 살아 있으면 조용히 넘어간다", code.contains("onlyIfUnhealthy"));
+    }
+
+    @Test
+    public void wakeActivityRestartsTheKeepAliveService() throws IOException {
+        String code = source("src/main/java/com/balni/r08ring/service/WakeActivity.java");
+        assertTrue(code.contains("RingKeepAliveService.restartIfWanted(this)"));
+        assertTrue(code.contains("finish()"));
+    }
+
+    @Test
+    public void selfArmUsesTheAppsOwnAdbKeyStore() throws IOException {
+        String code = source("src/main/java/com/balni/r08ring/service/SelfArmKey.java");
+        assertTrue(code.contains("RSAKeyGenParameterSpec"));
+        assertTrue(code.contains("MODE_PRIVATE"));
+        assertTrue(code.contains("adbPublicKeyText"));
+    }
 }

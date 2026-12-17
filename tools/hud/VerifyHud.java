@@ -142,7 +142,8 @@ public final class VerifyHud {
             } else if (model.screen == HudModel.Screen.MAIN && HudModel.Link.ERROR == model.link) {
                 name = "preview_error_480x640.png";
             } else if (model.screen == HudModel.Screen.EXTRAS) {
-                name = "preview_extras_480x640.png";
+                name = model.scrollTop > 0
+                        ? "preview_extras_end_480x640.png" : "preview_extras_480x640.png";
             } else if (model.screen == HudModel.Screen.OPTIONS) {
                 name = "preview_options_480x640.png";
             } else if (model.screen == HudModel.Screen.GUIDE) {
@@ -382,6 +383,7 @@ public final class VerifyHud {
         models.add(main(HudModel.Link.CONNECTED, 82, false, false, false, false));
         models.add(options());
         models.add(extras());
+        models.add(extrasEnd());
         models.add(apps());
         models.add(guide());
         models.add(diagLog());
@@ -429,6 +431,16 @@ public final class VerifyHud {
             model.listDisabled[i] = !rows.get(i).enabled;
         }
         model.focusAction = "list:0";
+        return model;
+    }
+
+    /** 1.9 — 부가기능 맨 아래: '접근성 자동 유지(Self-arm)' 줄과 완료 안내가 함께 보이는 화면. */
+    private static HudModel extrasEnd() {
+        HudModel model = extras();
+        int last = model.listLabels.length - 1;
+        model.scrollTop = last;
+        model.focusAction = "list:" + last;
+        model.message = "자동 유지 완료 — 워치독 pid 4321 · 1초 전";
         return model;
     }
 

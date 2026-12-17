@@ -44,6 +44,7 @@ import com.balni.r08ring.service.RingA11yService;
 import com.balni.r08ring.service.RingActions;
 import com.balni.r08ring.service.RingDiagLog;
 import com.balni.r08ring.service.RingKeepAliveService;
+import com.balni.r08ring.service.SelfArmController;
 
 import java.util.ArrayList;
 import java.util.Collections;
@@ -137,6 +138,8 @@ public final class MainActivity extends Activity implements HudView.Listener, Ri
         hub.setMainForeground(true);
         hub.addObserver(this);
         router = new GestureRouter(hub.settings());
+        // 1.9 — 자동 유지(Self-arm)를 한 번 설치해 두었으면 앱을 열 때마다 워치독 생존을 확인한다.
+        SelfArmController.onLaunch(this);
         // 설정에서 돌아오면 접근성 상태를 바로 다시 본다 — 켰으면 버튼이 사라지고 연결이 이어진다.
         if (isAccessibilityEnabled()) {
             accessibilityPrompted = false;
@@ -417,6 +420,16 @@ public final class MainActivity extends Activity implements HudView.Listener, Ri
                 if (ExtraList.isDiag(id)) {
                     // 1.8 — 앱이 남긴 진단 로그를 안경에서 바로 본다.
                     openScreen(HudModel.Screen.DIAG);
+                    return;
+                }
+                if (ExtraList.isSelfArm(id)) {
+                    // 1.9 — 접근성 자동 유지(Self-arm): 로컬 ADB 로 셸 워치독 설치.
+                    hub.setMessage("접근성 자동 유지 설정 중…");
+                    render();
+                    SelfArmController.arm(this, result -> {
+                        hub.setMessage(result.message);
+                        render();
+                    });
                     return;
                 }
                 if (ExtraList.activate(hub.settings(), id)) {

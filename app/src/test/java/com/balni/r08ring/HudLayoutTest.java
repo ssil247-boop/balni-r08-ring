@@ -81,6 +81,16 @@ public class HudLayoutTest {
         return model;
     }
 
+    /** 1.9 — 부가기능 맨 아래: '접근성 자동 유지(Self-arm)' 줄과 긴 완료 안내. */
+    private HudModel extrasEnd() {
+        HudModel model = extras();
+        int last = model.listLabels.length - 1;
+        model.scrollTop = last;
+        model.focusAction = "list:" + last;
+        model.message = "자동 유지 완료 — 워치독 pid 4321 · 1초 전";
+        return model;
+    }
+
     private HudModel apps(int count) {
         HudModel model = new HudModel();
         model.screen = HudModel.Screen.APPS;
@@ -163,6 +173,7 @@ public class HudLayoutTest {
         models.add(options());
         models.add(optionsLong());
         models.add(extras());
+        models.add(extrasEnd());
         models.add(apps(30));
         models.add(guide());
         models.add(diagLog());

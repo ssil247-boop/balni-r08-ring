@@ -120,4 +120,27 @@ public class ManifestTest {
         assertEquals("true", activity.getAttributeNS(ANDROID, "exported"));
         assertNotNull(activity.getElementsByTagName("intent-filter"));
     }
+
+    @Test
+    public void writeSecureSettingsIsDeclaredSoShellCanGrantIt() throws Exception {
+        NodeList permissions = manifest().getElementsByTagName("uses-permission");
+        boolean found = false;
+        for (int i = 0; i < permissions.getLength(); i++) {
+            found |= "android.permission.WRITE_SECURE_SETTINGS"
+                    .equals(((Element) permissions.item(i)).getAttributeNS(ANDROID, "name"));
+        }
+        assertTrue("pm grant 가 통하려면 매니페스트에 선언돼 있어야 한다", found);
+    }
+
+    @Test
+    public void wakeActivityIsInvisibleAndOnlyShellCanOpenIt() throws Exception {
+        Element activity = component(manifest(), "activity", ".service.WakeActivity");
+        assertEquals("셀 상 워치독이 열 수 있어야 한다", "true", activity.getAttributeNS(ANDROID, "exported"));
+        assertEquals("다른 앱은 열지 못하게 DUMP 권한으로 막는다",
+                "android.permission.DUMP", activity.getAttributeNS(ANDROID, "permission"));
+        assertEquals("화면을 차지하지 않는다",
+                "@android:style/Theme.NoDisplay", activity.getAttributeNS(ANDROID, "theme"));
+        assertEquals("true", activity.getAttributeNS(ANDROID, "noHistory"));
+        assertEquals("true", activity.getAttributeNS(ANDROID, "excludeFromRecents"));
+    }
 }

@@ -13,6 +13,7 @@ import com.balni.r08ring.core.KeyGesture;
 import com.balni.r08ring.core.KeepAlivePlan;
 import com.balni.r08ring.core.MediaKeyRelay;
 import com.balni.r08ring.core.RingSettings;
+import com.balni.r08ring.core.SelfArmPlan;
 import com.balni.r08ring.core.SoundPlan;
 import com.balni.r08ring.core.TapCore;
 import com.balni.r08ring.core.ToneGen;
@@ -1160,6 +1161,132 @@ public class StressSimulationTest {
         });
     }
 
+    // ------------------------------------------------------------ 1.9 자동 유지(Self-arm)
+
+    private void selfArmScenarios() {
+        final String script = SelfArmPlan.script();
+        add("자동유지", "워치독은 1초마다 확인한다", () -> {
+            assertEquals(1, SelfArmPlan.POLL_SECONDS);
+            assertTrue(script.contains("sleep \"$POLL_SECONDS\""));
+        });
+        add("자동유지", "워치독이 접근성을 다시 켜는 명령을 쓴다", () -> {
+            assertTrue(script.contains("settings put secure enabled_accessibility_services"));
+            assertTrue(script.contains("settings put secure accessibility_enabled 1"));
+        });
+        add("자동유지", "force-stop 된 앱은 서비스 목록을 껐다 켜 재바인딩한다", () -> {
+            assertTrue(script.contains("services_without_balni"));
+            assertTrue(script.contains("am start -n \"$WAKE\""));
+        });
+        add("자동유지", "워치독은 이름으로 자기 프로세스만 알아본다", () ->
+                assertTrue(script.contains("\"$NAME.sh\"")));
+        add("자동유지", "워치독 로그는 64KB에서 자른다", () -> {
+            assertTrue(script.contains("MAX_LOG_BYTES=65536"));
+            assertTrue(script.contains("tail -c 32768"));
+        });
+        add("자동유지", "부트스트랩은 설치·권한·시작·확인·끝표시 순서다", () -> {
+            String command = SelfArmPlan.bootstrapCommand(SelfArmPlan.scriptBase64());
+            int install = command.indexOf("base64 -d > " + SelfArmPlan.REMOTE_SCRIPT);
+            int grant = command.indexOf("pm grant com.balni.r08ring android.permission.WRITE_SECURE_SETTINGS");
+            int start = command.indexOf(SelfArmPlan.startCommand());
+            int status = command.indexOf(SelfArmPlan.statusCommand());
+            int marker = command.indexOf(SelfArmPlan.RESULT_MARKER);
+            assertTrue(install >= 0 && install < grant && grant < start && start < status && status < marker);
+        });
+        add("자동유지", "스크립트 base64 는 100번 왕복해도 같다", () -> {
+            for (int i = 0; i < 100; i++) {
+                assertEquals(script, new String(java.util.Base64.getDecoder()
+                        .decode(SelfArmPlan.scriptBase64()), java.nio.charset.StandardCharsets.UTF_8));
+            }
+        });
+        add("자동유지", "상태 파싱 100번 — pid·하트비트를 그대로 읽는다", () -> {
+            for (int i = 1; i <= 100; i++) {
+                String out = "running=yes\npid=" + (1000 + i) + "\nheartbeat=" + (2_000_000_000L + i)
+                        + "\napp_pid=55\naccessibility_enabled=1\n"
+                        + "enabled_accessibility_services=com.balni.r08ring/.service.RingA11yService\npoll_seconds=1\n";
+                SelfArmPlan.Status s = SelfArmPlan.parseStatus(out);
+                assertTrue(s.running);
+                assertEquals(1000 + i, s.pid);
+                assertEquals(2_000_000_000L + i, s.heartbeat);
+                assertTrue(s.accessibilityEnabled);
+                assertEquals("com.balni.r08ring/.service.RingA11yService", s.services);
+            }
+        });
+        add("자동유지", "하트비트는 15초까지 살아 있고 16초에 끊긴 것으로 본다", () -> {
+            SelfArmPlan.Status s = SelfArmPlan.parseStatus(
+                    "running=yes\npid=42\nheartbeat=1000\n");
+            assertTrue(SelfArmPlan.isHealthy(s, 1000L + 15L));
+            assertFalse(SelfArmPlan.isHealthy(s, 1000L + 16L));
+        });
+        add("자동유지", "멈춘 워치독·상태 없음·하트비트 끊김은 모두 재무장 대상", () -> {
+            assertTrue(SelfArmPlan.shouldRearm(true, SelfArmPlan.parseStatus("running=no\n"), 1000L));
+            assertTrue(SelfArmPlan.shouldRearm(true, null, 1000L));
+            assertTrue(SelfArmPlan.shouldRearm(true,
+                    SelfArmPlan.parseStatus("running=yes\npid=1\nheartbeat=10\n"), 1000L));
+        });
+        add("자동유지", "살아 있는 워치독·무장 전에는 재무장하지 않는다", () -> {
+            SelfArmPlan.Status alive = SelfArmPlan.parseStatus(
+                    "running=yes\npid=1\nheartbeat=1000\n");
+            assertFalse(SelfArmPlan.shouldRearm(true, alive, 1003L));
+            assertFalse(SelfArmPlan.shouldRearm(false, alive, 1003L));
+            assertFalse(SelfArmPlan.shouldRearm(false, null, 1003L));
+        });
+        add("자동유지", "재무장 판단은 200번 반복해도 흔들리지 않는다", () -> {
+            SelfArmPlan.Status alive = SelfArmPlan.parseStatus(
+                    "running=yes\npid=7\nheartbeat=5000\n");
+            for (int i = 0; i < 200; i++) {
+                boolean healthy = SelfArmPlan.isHealthy(alive, 5000L + (i % 15));
+                assertTrue("i=" + i, healthy);
+                assertFalse(SelfArmPlan.shouldRearm(true, alive, 5000L + (i % 15)));
+                assertTrue(SelfArmPlan.shouldRearm(true, alive, 5000L + 16L + i));
+            }
+        });
+        add("자동유지", "시작 줄(새로 시작/이미 실행 중)만 성공이다", () -> {
+            assertTrue(SelfArmPlan.startSucceeded("started pid=4321 version=2026-12-17.1"));
+            assertTrue(SelfArmPlan.startSucceeded("already running pid=77 version=2026-12-17.1"));
+            assertFalse(SelfArmPlan.startSucceeded("failed to start"));
+            assertFalse(SelfArmPlan.startSucceeded(""));
+        });
+        add("자동유지", "부트스트랩은 끝 표시가 있어야 끝난 것이다", () -> {
+            assertTrue(SelfArmPlan.bootstrapFinished("started pid=1\n" + SelfArmPlan.RESULT_MARKER));
+            assertFalse(SelfArmPlan.bootstrapFinished("started pid=1"));
+            assertFalse(SelfArmPlan.bootstrapFinished(null));
+        });
+        add("자동유지", "실패 코드마다 짧은 안내와 진단 줄이 다르다", () -> {
+            String[] codes = {"refused", "unauthorized", "tls", "timeout", "probe", "??"};
+            java.util.Set<String> messages = new java.util.HashSet<>();
+            for (String code : codes) {
+                SelfArmPlan.Result r = SelfArmPlan.explainError(code);
+                assertFalse(code, r.ok);
+                assertTrue(r.message.length() > 0);
+                assertTrue(code + " → " + r.diag, r.diag.startsWith("자동유지 실패"));
+                messages.add(r.message);
+            }
+            assertEquals(codes.length, messages.size());
+        });
+        add("자동유지", "성공 결과에는 워치독 pid 와 나이가 들어간다", () -> {
+            SelfArmPlan.Result r = SelfArmPlan.success(SelfArmPlan.parseStatus(
+                    "running=yes\npid=4321\nheartbeat=1000\n"), 1004L);
+            assertTrue(r.ok);
+            assertTrue(r.message.contains("pid 4321"));
+            assertTrue(r.message.contains("4초 전"));
+            assertTrue(r.diag.startsWith("자동유지 워치독 시작"));
+        });
+        add("자동유지", "멈춘 워치독 설명은 '멈춤'이다", () -> {
+            assertTrue(SelfArmPlan.describe(SelfArmPlan.parseStatus("running=no\n"), 0L).contains("멈춤"));
+            assertTrue(SelfArmPlan.describe(SelfArmPlan.parseStatus(
+                    "running=yes\npid=9\nheartbeat=\n"), 0L).contains("하트비트 없음"));
+        });
+        add("자동유지", "로그가 비거나 망가져도 파싱이 죽지 않는다", () -> {
+            for (String broken : new String[]{null, "", "\n\n", "garbage", "pid=NaN\nheartbeat=??\n", "running=\n"}) {
+                SelfArmPlan.Status s = SelfArmPlan.parseStatus(broken);
+                assertFalse(s.running);
+                assertEquals(0, s.pid);
+                assertEquals(0L, s.heartbeat);
+                assertFalse(SelfArmPlan.isHealthy(s, 0L));
+            }
+        });
+    }
+
     // ------------------------------------------------------------ 실행
 
     @Test
@@ -1174,6 +1301,7 @@ public class StressSimulationTest {
         batteryScenarios();
         relayScenarios();
         keepAliveScenarios();
+        selfArmScenarios();
 
         StringBuilder report = new StringBuilder();
         String currentGroup = "";

@@ -22,6 +22,8 @@ public final class ExtraList {
     public static final String ID_HEALTH_HEART = "health.heart";
     public static final String ID_HEALTH_SPO2 = "health.spo2";
     public static final String ID_HEALTH_TEMP = "health.temp";
+    /** 1.9 — 접근성 자동 유지(Self-arm). 누르면 로컬 ADB 로 셸 워치독을 설치한다. */
+    public static final String ID_SELF_ARM = "self.arm";
     /** 1.8 — 앱이 남긴 진단 로그를 안경에서 바로 본다(부가기능 맨 아래). */
     public static final String ID_DIAG = "diag.log";
 
@@ -67,6 +69,8 @@ public final class ExtraList {
         rows.add(new Row(ID_HEALTH_HEART, "심박수 재기", "측정", Kind.ACTION, true));
         rows.add(new Row(ID_HEALTH_SPO2, "산소포화도 재기", "측정", Kind.ACTION, true));
         rows.add(new Row(ID_HEALTH_TEMP, "체온 재기", "측정", Kind.ACTION, true));
+        // 1.9 — 접근성 자동 유지(Self-arm): 셸 워치독을 설치해 앱을 나가도 1초 안에 다시 켜지게 한다.
+        rows.add(new Row(ID_SELF_ARM, "접근성 자동 유지", "Self-arm", Kind.ACTION, true));
         // 맨 아래 실행 줄 — 앱 로그(접근성 연결·해제, 감시 시작, 태스크 닫힘, 마지막 반지 키).
         rows.add(new Row(ID_DIAG, "진단 로그 보기", "보기", Kind.ACTION, true));
         return rows;
@@ -74,6 +78,10 @@ public final class ExtraList {
 
     public static boolean isDiag(String id) {
         return ID_DIAG.equals(id);
+    }
+
+    public static boolean isSelfArm(String id) {
+        return ID_SELF_ARM.equals(id);
     }
 
     public static boolean isHealth(String id) {

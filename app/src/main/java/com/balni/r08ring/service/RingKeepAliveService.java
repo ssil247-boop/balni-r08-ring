@@ -81,6 +81,11 @@ public final class RingKeepAliveService extends Service {
                 lastAlive = alive;
                 lastAliveKnown = true;
             }
+            if (!alive) {
+                // 1.9 — 자동 유지(Self-arm)를 설치해 두었으면 셸 워치독이 살아 있는지 확인한다.
+                // 보통은 워치독이 1초 안에 먼저 켜 준다. 여기서는 30초에 한 번만 백업으로 부른다.
+                SelfArmController.requestAutoRearm(RingKeepAliveService.this, "접근성 꺼짐");
+            }
             updateNotification(alive);
             handler.postDelayed(this, WATCH_MS);
         }
