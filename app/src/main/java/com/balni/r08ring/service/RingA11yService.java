@@ -19,6 +19,7 @@ import com.balni.r08ring.core.GuardPolicy;
 import com.balni.r08ring.core.InputPolicy;
 import com.balni.r08ring.core.KeyDebounce;
 import com.balni.r08ring.core.KeyGesture;
+import com.balni.r08ring.core.MediaKeyRelay;
 import com.balni.r08ring.core.RingSettings;
 import com.balni.r08ring.core.SoundPlan;
 import com.balni.r08ring.core.ToneGen;
@@ -50,6 +51,11 @@ public final class RingA11yService extends AccessibilityService {
      * 1.6 — 사용자 보고 "아직도 와리가리해" 의 한 원인.
      */
     private final KeyDebounce keyDebounce = new KeyDebounce();
+    /**
+     * 미디어 세션(MediaGuard)에서 넘어온 같은 누름을 두 번 실행하지 않고, DOWN 만 온 키를
+     * 확정 시각에 탭·스와이프로 마무리한다. 1.7 — 앱 밖에서 반지가 안 먹던 원인 수정.
+     */
+    private final MediaKeyRelay mediaRelay = new MediaKeyRelay();
     private Navigator navigator;
     private GestureRouter router;
     private MediaGuard mediaGuard;
@@ -59,12 +65,20 @@ public final class RingA11yService extends AccessibilityService {
     private long downAt;
     private boolean swallowPress;
     private boolean pendingFlush;
-    private long lastConsumedAt;
 
     private final Runnable flushRunnable = () -> {
         pendingFlush = false;
         if (router != null) {
             dispatch(router.flush(SystemClock.uptimeMillis()));
+        }
+    };
+
+    /** 미디어 세션이 DOWN 만 주고 UP 을 주지 않았을 때, 기다린 뒤 짧은 탭·스와이프로 확정한다. */
+    private final Runnable mediaSettleRunnable = () -> {
+        long now = SystemClock.uptimeMillis();
+        MediaKeyRelay.Press press = mediaRelay.settle(now);
+        if (press.step == MediaKeyRelay.Step.RUN) {
+            runGesture(press.gesture, now);
         }
     };
 
@@ -80,7 +94,8 @@ public final class RingA11yService extends AccessibilityService {
             setServiceInfo(info);
         }
         navigator = new Navigator(this);
-        mediaGuard = new MediaGuard(this);
+        // 1.7 — 미디어 세션이 받은 반지 키를 이 서비스의 제스처로 잇는다(예전에는 삼켰다).
+        mediaGuard = new MediaGuard(this, this::handleMediaButtonKey);
         assistant = NativeAssistant.get(this);
         assistant.bind();
         RingHub hub = RingHub.get(this);
@@ -103,6 +118,8 @@ public final class RingA11yService extends AccessibilityService {
         if (mediaGuard != null) {
             mediaGuard.release();
         }
+        mediaRelay.reset();
+        handler.removeCallbacks(mediaSettleRunnable);
         if (assistant != null) {
             assistant.unbind();
         }
@@ -158,6 +175,10 @@ public final class RingA11yService extends AccessibilityService {
         if (isMapped(keyCode) && keyDebounce.reject(keyCode, event.getAction() == KeyEvent.ACTION_UP, now)) {
             return true;
         }
+        if (mediaRelay.recentlyConsumed(keyCode, now)) {
+            // 미디어 세션(MediaGuard)이 방금 같은 누름을 처리했다 — 앱 밖에서 두 번 실행하지 않는다.
+            return true;
+        }
         if (event.getAction() == KeyEvent.ACTION_DOWN) {
             if (GuardPolicy.swallowForWake(isScreenOn(), settings.isWakeGuard())) {
                 wakeScreen();
@@ -183,28 +204,102 @@ public final class RingA11yService extends AccessibilityService {
         boolean sawDown = downKey != KeyEvent.KEYCODE_UNKNOWN && keyCode == downKey;
         long duration = sawDown ? event.getEventTime() - downAt : 0L;
         downKey = KeyEvent.KEYCODE_UNKNOWN;
-        lastConsumedAt = now;
 
         // 제스처 판단은 core/KeyGesture 한 곳에서 — 앱 안(Activity)과 같은 규칙이다.
-        switch (KeyGesture.of(keyCode, sawDown, duration)) {
-            case BACK:
-                routeBack();
+        KeyGesture.Kind gesture = KeyGesture.of(keyCode, sawDown, duration);
+        if (gesture == KeyGesture.Kind.NONE) {
+            return false;
+        }
+        // 다른 길(미디어 세션)이 같은 누름을 또 실행하지 않게 기록한다.
+        mediaRelay.markConsumed(keyCode, now);
+        runGesture(gesture, now);
+        return true;
+    }
+
+    /**
+     * 미디어 세션({@link MediaGuard})이 받은 반지 미디어 키를 받아 제스처로 잇는다.
+     *
+     * <p><b>1.7 수정</b> — 예전에는 이 길로 온 키가 {@link MediaGuard} 안에서 그냥 삼켜져
+     * 앱 밖(홈·다른 앱·화면 꺼짐)에서 반지가 아무 동작도 하지 않고 확인음도 나지 않았습니다.</p>
+     *
+     * @return {@code true} 면 이 키를 우리가 가져간다(음악·곡 넘김으로 새지 않는다)
+     */
+    public boolean handleMediaButtonKey(KeyEvent event) {
+        if (event == null) {
+            return true;
+        }
+        int keyCode = event.getKeyCode();
+        RingHub hub = RingHub.get(this);
+        RingSettings settings = hub.settings();
+        if (isOwnAppActive()) {
+            // 앱 화면이 앞에 있으면 Activity 가 직접 제스처로 바꾼다 — 두 번 실행하지 않고,
+            // 미디어 키가 음악으로 새지 않게만 한다.
+            return KeyMap.isMediaKey(keyCode);
+        }
+        if (!MediaKeyRelay.acceptsWhileReconnecting(hub.prefs().wantConnected(), keyCode)) {
+            // 반지로 볼 수 없는 미디어 키(사용자가 '해제'를 누른 뒤 등)는 시스템에 그대로 넘긴다.
+            return false;
+        }
+        if (!settings.inputEnabled()) {
+            // 절전 모드 — 소비만 하고 낮은 '뚜' 소리로 눌렸다는 것만 알린다.
+            if (event.getAction() == KeyEvent.ACTION_DOWN && event.getRepeatCount() == 0) {
+                cue(ToneGen.Cue.BLOCKED);
+            }
+            return true;
+        }
+        long now = SystemClock.uptimeMillis();
+        MediaKeyRelay.Press press = mediaRelay.onKey(event.getAction(), event.getRepeatCount(), keyCode, now);
+        switch (press.step) {
+            case RUN:
+                handler.removeCallbacks(mediaSettleRunnable);
+                runGesture(press.gesture, now);
                 return true;
-            case HOLD:
-                dispatch(router.onHold(now));
+            case WAIT:
+                scheduleMediaSettle(press.deadline);
                 return true;
-            case SWIPE_UP:
-                dispatch(router.onSwipe(now, true));
-                return true;
-            case SWIPE_DOWN:
-                dispatch(router.onSwipe(now, false));
-                return true;
-            case TAP:
-                dispatch(router.onTap(now));
+            case DUPLICATE:
+            case SWALLOW:
+                handler.removeCallbacks(mediaSettleRunnable);
                 return true;
             case NONE:
             default:
-                return false;
+                return KeyMap.isMediaKey(keyCode);
+        }
+    }
+
+    private void scheduleMediaSettle(long deadline) {
+        handler.removeCallbacks(mediaSettleRunnable);
+        if (deadline < 0L) {
+            return;
+        }
+        long delay = Math.max(1L, deadline - SystemClock.uptimeMillis());
+        handler.postDelayed(mediaSettleRunnable, delay);
+    }
+
+    /** 제스처 하나를 실제 동작으로 — 앱 안(Activity)과 같은 표({@link SoundPlan})를 쓴다. */
+    private void runGesture(KeyGesture.Kind gesture, long now) {
+        if (gesture == null || router == null) {
+            return;
+        }
+        switch (gesture) {
+            case BACK:
+                routeBack();
+                break;
+            case HOLD:
+                dispatch(router.onHold(now));
+                break;
+            case SWIPE_UP:
+                dispatch(router.onSwipe(now, true));
+                break;
+            case SWIPE_DOWN:
+                dispatch(router.onSwipe(now, false));
+                break;
+            case TAP:
+                dispatch(router.onTap(now));
+                break;
+            case NONE:
+            default:
+                break;
         }
     }
 
@@ -213,7 +308,7 @@ public final class RingA11yService extends AccessibilityService {
     }
 
     private void dispatch(GestureRouter.Result result) {
-        if (result == null) {
+        if (result == null || router == null) {
             return;
         }
         RingSettings settings = RingHub.get(this).settings();
@@ -299,8 +394,14 @@ public final class RingA11yService extends AccessibilityService {
         String name = device == null ? null : device.getName();
         RingHub hub = RingHub.get(this);
         // 앱 밖(24시간)에서도 반지 키를 받되, 안경 다리 터치패드·헤드셋 키는 가로채지 않는다.
-        return InputPolicy.accepts(name, hub.deviceName(), isExternalSource(device, name),
-                keyCode, hub.isConnected());
+        if (InputPolicy.accepts(name, hub.deviceName(), isExternalSource(device, name),
+                keyCode, hub.isConnected())) {
+            return true;
+        }
+        // 1.7 — 반지로 연결을 원하고 있는 동안에는 BLE 가 잠깐 끊겨 재연결 중이어도 반지가
+        // HID 로 붙어 있을 수 있다. 그때의 미디어 키를 버리지 않는다.
+        // (사용자가 '해제'를 누른 뒤에는 wantConnected 가 false 라 여기서 통과한다.)
+        return MediaKeyRelay.acceptsWhileReconnecting(hub.prefs().wantConnected(), keyCode);
     }
 
     /**

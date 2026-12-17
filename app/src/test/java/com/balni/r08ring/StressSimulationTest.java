@@ -9,6 +9,7 @@ import com.balni.r08ring.core.GestureRouter;
 import com.balni.r08ring.core.InputPolicy;
 import com.balni.r08ring.core.KeyDebounce;
 import com.balni.r08ring.core.KeyGesture;
+import com.balni.r08ring.core.MediaKeyRelay;
 import com.balni.r08ring.core.RingSettings;
 import com.balni.r08ring.core.SoundPlan;
 import com.balni.r08ring.core.TapCore;
@@ -221,6 +222,56 @@ public class StressSimulationTest {
                     actions.add("NOTHING");
                     break;
             }
+        }
+    }
+
+    /**
+     * 두 길(접근성 서비스 · 미디어 세션)이 같은 누름을 <b>한 번만</b> 실행하는지 보는 작은 벤치.
+     *
+     * <p>1.7 — 앱 밖에서 {@code MediaGuard} 가 미디어 키를 삼키던 것을 접근성 서비스로 넘기게
+     * 고쳤다. 그러자 이번엔 <b>두 길이 모두</b> 같은 키를 받아 두 번 실행할 수 있다. 그 중복을
+     * {@link MediaKeyRelay} 가 막는다.</p>
+     */
+    private static final class RelayBench {
+        final MediaKeyRelay relay = new MediaKeyRelay();
+        final List<Long> runs = new ArrayList<>();
+        final List<String> gestures = new ArrayList<>();
+
+        /** 접근성 서비스(앱 밖) onKeyEvent 가 이 누름을 처리했다. */
+        boolean accessibility(int keyCode, long at) {
+            if (relay.recentlyConsumed(keyCode, at)) {
+                return false;               // 미디어 세션이 먼저 처리했다 — 실행하지 않는다.
+            }
+            relay.markConsumed(keyCode, at);
+            run(keyCode, KeyGesture.of(keyCode, true, 60L), at);
+            return true;
+        }
+
+        /** 미디어 세션(MediaGuard) onMediaButtonEvent 가 넘긴 키 하나. */
+        MediaKeyRelay.Step media(int action, int repeatCount, int keyCode, long at) {
+            MediaKeyRelay.Press press = relay.onKey(action, repeatCount, keyCode, at);
+            if (press.step == MediaKeyRelay.Step.RUN) {
+                run(keyCode, press.gesture, at);
+            }
+            return press.step;
+        }
+
+        /** DOWN 만 온 키의 확정 타이머가 울렸다. */
+        void settle(long at) {
+            MediaKeyRelay.Press press = relay.settle(at);
+            if (press.step == MediaKeyRelay.Step.RUN) {
+                run(press.keyCode, press.gesture, at);
+            }
+        }
+
+        private void run(int keyCode, KeyGesture.Kind gesture, long at) {
+            runs.add(at);
+            gestures.add(keyName(keyCode) + ":" + gesture);
+        }
+
+        /** 지금까지 실제로 실행된 제스처 수. */
+        int count() {
+            return runs.size();
         }
     }
 
@@ -871,6 +922,150 @@ public class StressSimulationTest {
         });
     }
 
+    // ------------------------------------------------------------ 9. 앱 밖 포워딩 (MediaGuard → 접근성) (20)
+
+    private void relayScenarios() {
+        add("포워딩", "미디어 세션 단독 탭 — DOWN+UP 이면 바로 한 번", () -> {
+            RelayBench bench = new RelayBench();
+            assertEquals(MediaKeyRelay.Step.WAIT, bench.media(KeyEvent.ACTION_DOWN, 0, TAP_KEY, 0));
+            assertEquals("UP 이 오면 즉시 실행", MediaKeyRelay.Step.RUN,
+                    bench.media(KeyEvent.ACTION_UP, 0, TAP_KEY, 80));
+            assertEquals(List.of("PLAY_PAUSE:TAP"), bench.gestures);
+        });
+        add("포워딩", "미디어 세션 단독 스와이프 아래", () -> {
+            RelayBench bench = new RelayBench();
+            bench.media(KeyEvent.ACTION_DOWN, 0, NEXT_KEY, 0);
+            bench.media(KeyEvent.ACTION_UP, 0, NEXT_KEY, 80);
+            assertEquals(List.of("MEDIA_NEXT:SWIPE_DOWN"), bench.gestures);
+        });
+        add("포워딩", "미디어 세션 단독 스와이프 위", () -> {
+            RelayBench bench = new RelayBench();
+            bench.media(KeyEvent.ACTION_DOWN, 0, PREV_KEY, 0);
+            bench.media(KeyEvent.ACTION_UP, 0, PREV_KEY, 80);
+            assertEquals(List.of("MEDIA_PREVIOUS:SWIPE_UP"), bench.gestures);
+        });
+        add("포워딩", "UP 이 끝내 안 와도 확정 시각에 탭", () -> {
+            RelayBench bench = new RelayBench();
+            MediaKeyRelay.Step step = bench.media(KeyEvent.ACTION_DOWN, 0, TAP_KEY, 1000);
+            assertEquals(MediaKeyRelay.Step.WAIT, step);
+            assertEquals("마감 = DOWN + 640ms", 1000 + MediaKeyRelay.SETTLE_MS, bench.relay.deadline());
+            bench.settle(bench.relay.deadline());
+            assertEquals(List.of("PLAY_PAUSE:TAP"), bench.gestures);
+            assertEquals("늦게 온 UP 은 삼킨다", MediaKeyRelay.Step.SWALLOW,
+                    bench.media(KeyEvent.ACTION_UP, 0, TAP_KEY, 1700));
+            assertEquals(1, bench.count());
+        });
+        add("포워딩", "홀드 — DOWN 을 오래 잡고 있으면 길게 누르기", () -> {
+            RelayBench bench = new RelayBench();
+            bench.media(KeyEvent.ACTION_DOWN, 0, TAP_KEY, 0);
+            assertEquals(MediaKeyRelay.Step.RUN, bench.media(KeyEvent.ACTION_UP, 0, TAP_KEY, 700));
+            assertEquals(List.of("PLAY_PAUSE:HOLD"), bench.gestures);
+        });
+        add("포워딩", "홀드 — 반복 DOWN 으로 먼저 확정되면 늦은 UP 은 버림", () -> {
+            RelayBench bench = new RelayBench();
+            bench.media(KeyEvent.ACTION_DOWN, 0, TAP_KEY, 0);
+            assertEquals(MediaKeyRelay.Step.SWALLOW, bench.media(KeyEvent.ACTION_DOWN, 3, TAP_KEY, 300));
+            assertEquals(MediaKeyRelay.Step.RUN, bench.media(KeyEvent.ACTION_DOWN, 9, TAP_KEY, 600));
+            assertEquals(MediaKeyRelay.Step.SWALLOW, bench.media(KeyEvent.ACTION_UP, 0, TAP_KEY, 700));
+            assertEquals(List.of("PLAY_PAUSE:HOLD"), bench.gestures);
+        });
+        add("포워딩", "접근성 먼저 · 미디어 세션이 또 받아도 한 번", () -> {
+            RelayBench bench = new RelayBench();
+            assertTrue(bench.accessibility(TAP_KEY, 5000));
+            assertEquals(MediaKeyRelay.Step.DUPLICATE, bench.media(KeyEvent.ACTION_DOWN, 0, TAP_KEY, 5002));
+            assertEquals("그 UP 도 늦게 실행되지 않는다", MediaKeyRelay.Step.SWALLOW,
+                    bench.media(KeyEvent.ACTION_UP, 0, TAP_KEY, 5080));
+            assertEquals(1, bench.count());
+        });
+        add("포워딩", "미디어 세션 먼저 · 접근성이 또 받아도 한 번", () -> {
+            RelayBench bench = new RelayBench();
+            bench.media(KeyEvent.ACTION_DOWN, 0, TAP_KEY, 6000);
+            bench.media(KeyEvent.ACTION_UP, 0, TAP_KEY, 6080);
+            assertFalse("60ms 안에 온 접근성 경로는 실행하지 않는다", bench.accessibility(TAP_KEY, 6081));
+            assertEquals(1, bench.count());
+        });
+        add("포워딩", "60ms 가 지나면 새 누름으로 실행", () -> {
+            RelayBench bench = new RelayBench();
+            bench.media(KeyEvent.ACTION_DOWN, 0, TAP_KEY, 7000);
+            bench.media(KeyEvent.ACTION_UP, 0, TAP_KEY, 7080);
+            assertTrue(bench.accessibility(TAP_KEY, 7080 + MediaKeyRelay.SAME_KEY_MS));
+            assertEquals(2, bench.count());
+        });
+        add("포워딩", "UP 없이 같은 DOWN 두 번은 한 번", () -> {
+            RelayBench bench = new RelayBench();
+            bench.media(KeyEvent.ACTION_DOWN, 0, TAP_KEY, 8000);
+            assertEquals(MediaKeyRelay.Step.DUPLICATE, bench.media(KeyEvent.ACTION_DOWN, 0, TAP_KEY, 8040));
+            assertEquals(0, bench.count());
+        });
+        add("포워딩", "두 번 누르면 두 번 실행", () -> {
+            RelayBench bench = new RelayBench();
+            bench.media(KeyEvent.ACTION_DOWN, 0, TAP_KEY, 9000);
+            bench.media(KeyEvent.ACTION_UP, 0, TAP_KEY, 9080);
+            bench.media(KeyEvent.ACTION_DOWN, 0, TAP_KEY, 9300);
+            bench.media(KeyEvent.ACTION_UP, 0, TAP_KEY, 9380);
+            assertEquals(2, bench.count());
+        });
+        add("포워딩", "여러 키 — 탭·아래·위가 제 방향으로", () -> {
+            RelayBench bench = new RelayBench();
+            bench.media(KeyEvent.ACTION_DOWN, 0, TAP_KEY, 0);
+            bench.media(KeyEvent.ACTION_UP, 0, TAP_KEY, 80);
+            bench.media(KeyEvent.ACTION_DOWN, 0, NEXT_KEY, 200);
+            bench.media(KeyEvent.ACTION_UP, 0, NEXT_KEY, 280);
+            bench.media(KeyEvent.ACTION_DOWN, 0, PREV_KEY, 400);
+            bench.media(KeyEvent.ACTION_UP, 0, PREV_KEY, 480);
+            assertEquals(List.of("PLAY_PAUSE:TAP", "MEDIA_NEXT:SWIPE_DOWN", "MEDIA_PREVIOUS:SWIPE_UP"),
+                    bench.gestures);
+        });
+        add("포워딩", "반지를 원하지 않으면(해제) 미디어 키를 가로채지 않는다", () -> {
+            assertFalse(MediaKeyRelay.acceptsWhileReconnecting(false, TAP_KEY));
+            assertFalse(MediaKeyRelay.acceptsWhileReconnecting(false, NEXT_KEY));
+            assertFalse(MediaKeyRelay.acceptsWhileReconnecting(false, PREV_KEY));
+        });
+        add("포워딩", "BLE 재연결 중이어도(원하는 중) 미디어 키는 받는다", () -> {
+            assertTrue(MediaKeyRelay.acceptsWhileReconnecting(true, TAP_KEY));
+            assertTrue(MediaKeyRelay.acceptsWhileReconnecting(true, NEXT_KEY));
+            assertTrue(MediaKeyRelay.acceptsWhileReconnecting(true, PREV_KEY));
+        });
+        add("포워딩", "방향·볼륨 키는 미디어 세션 길로 오지 않는다", () -> {
+            assertFalse(MediaKeyRelay.acceptsWhileReconnecting(true, KeyEvent.KEYCODE_DPAD_UP));
+            assertFalse(MediaKeyRelay.acceptsWhileReconnecting(true, KeyEvent.KEYCODE_VOLUME_UP));
+            assertFalse(MediaKeyRelay.acceptsWhileReconnecting(true, KeyEvent.KEYCODE_BACK));
+        });
+        add("포워딩", "reset 뒤에는 기다리던 키도 잊는다", () -> {
+            RelayBench bench = new RelayBench();
+            bench.media(KeyEvent.ACTION_DOWN, 0, TAP_KEY, 1000);
+            assertTrue(bench.relay.waiting());
+            bench.relay.reset();
+            assertFalse(bench.relay.waiting());
+            assertEquals(-1L, bench.relay.deadline());
+            bench.settle(2000);
+            assertEquals("기다리던 키가 없으면 확정해도 아무 일 없음", 0, bench.count());
+        });
+        add("포워딩", "접근성과 미디어가 동시에 와도 커서는 한 칸", () -> {
+            RelayBench bench = new RelayBench();
+            assertTrue(bench.accessibility(NEXT_KEY, 3000));
+            bench.media(KeyEvent.ACTION_DOWN, 0, NEXT_KEY, 3001);
+            bench.media(KeyEvent.ACTION_UP, 0, NEXT_KEY, 3070);
+            assertEquals(List.of("MEDIA_NEXT:SWIPE_DOWN"), bench.gestures);
+        });
+        add("포워딩", "미디어 세션은 반지가 보낸 세 키를 모두 한 번씩", () -> {
+            RelayBench bench = new RelayBench();
+            for (int keyCode : new int[]{TAP_KEY, NEXT_KEY, PREV_KEY}) {
+                bench.media(KeyEvent.ACTION_DOWN, 0, keyCode, 4000);
+                bench.media(KeyEvent.ACTION_UP, 0, keyCode, 4080);
+            }
+            assertEquals(3, bench.count());
+            assertEquals(1, countOf(bench.gestures, "PLAY_PAUSE:TAP"));
+            assertEquals(1, countOf(bench.gestures, "MEDIA_NEXT:SWIPE_DOWN"));
+            assertEquals(1, countOf(bench.gestures, "MEDIA_PREVIOUS:SWIPE_UP"));
+        });
+        add("포워딩", "확정 시간은 홀드 기준보다 길다", () ->
+                assertTrue("DOWN 만 온 키를 너무 일찍 탭으로 확정하면 길게 누르기를 잃는다",
+                        MediaKeyRelay.SETTLE_MS > KeyGesture.HOLD_MS));
+        add("포워딩", "중복 창은 키 중복 필터와 같은 60ms", () ->
+                assertEquals(KeyDebounce.SAME_KEY_MS, MediaKeyRelay.SAME_KEY_MS));
+    }
+
     // ------------------------------------------------------------ 실행
 
     @Test
@@ -883,6 +1078,7 @@ public class StressSimulationTest {
         toneScenarios();
         debounceScenarios();
         batteryScenarios();
+        relayScenarios();
 
         StringBuilder report = new StringBuilder();
         String currentGroup = "";
@@ -956,6 +1152,66 @@ public class StressSimulationTest {
                 + "개(탭 " + taps + "·홀드 " + holds + ") · 커서 이동 " + moves + "회 · 340ms 위반 0회");
     }
 
+    /**
+     * 1.7 핵심 성질 — <b>한 번의 누름은 어떤 순서로 도착해도 정확히 한 번만 실행된다</b>.
+     *
+     * <p>접근성 서비스(앱 밖)·미디어 세션(MediaGuard) 두 길에 같은 누름을 무작위 순서로 흘려
+     * 보낸다 — 접근성 먼저, 미디어 먼저, 미디어만(DOWN+UP), 미디어 DOWN 만(확정 타이머),
+     * 접근성만. 사람이 짜 둔 시나리오가 놓치는 조합까지 훑는다.</p>
+     */
+    @Test
+    public void fuzzTwoPathsRunEachPressExactlyOnce() {
+        java.util.Random random = new java.util.Random(20261218L);
+        int[] keys = {TAP_KEY, NEXT_KEY, PREV_KEY};
+        int streams = 200;
+        int pressesPerStream = 25;
+        int totalPresses = 0;
+        int lateUpSwallowed = 0;
+        for (int stream = 0; stream < streams; stream++) {
+            RelayBench bench = new RelayBench();
+            long now = 1000;
+            for (int press = 0; press < pressesPerStream; press++) {
+                now += 70 + random.nextInt(400);
+                int keyCode = keys[random.nextInt(keys.length)];
+                int mode = random.nextInt(5);
+                switch (mode) {
+                    case 0: // 두 길 모두 — 접근성이 먼저(같은 순간)
+                        bench.accessibility(keyCode, now);
+                        bench.media(KeyEvent.ACTION_DOWN, 0, keyCode, now);
+                        assertEquals(MediaKeyRelay.Step.SWALLOW,
+                                bench.media(KeyEvent.ACTION_UP, 0, keyCode, now + 80));
+                        lateUpSwallowed++;
+                        break;
+                    case 1: // 두 길 모두 — 미디어 세션이 먼저
+                        bench.media(KeyEvent.ACTION_DOWN, 0, keyCode, now);
+                        bench.media(KeyEvent.ACTION_UP, 0, keyCode, now + 80);
+                        assertFalse(bench.accessibility(keyCode, now + 80));
+                        now += 80;
+                        break;
+                    case 2: // 미디어 세션만 — DOWN+UP
+                        bench.media(KeyEvent.ACTION_DOWN, 0, keyCode, now);
+                        bench.media(KeyEvent.ACTION_UP, 0, keyCode, now + 80);
+                        now += 80;
+                        break;
+                    case 3: // 미디어 세션 DOWN 만 — 확정 타이머가 울린다
+                        bench.media(KeyEvent.ACTION_DOWN, 0, keyCode, now);
+                        bench.settle(now + MediaKeyRelay.SETTLE_MS);
+                        now += MediaKeyRelay.SETTLE_MS;
+                        break;
+                    default: // 접근성만
+                        bench.accessibility(keyCode, now);
+                        break;
+                }
+                totalPresses++;
+                assertEquals("stream " + stream + " 누름 " + press + "(" + keyName(keyCode)
+                        + ", mode " + mode + ") 실행 횟수", press + 1, bench.count());
+            }
+        }
+        assertTrue("검사한 누름이 너무 적음", totalPresses >= 4000);
+        System.out.println("[두 길 포워딩] 누름 " + totalPresses + "회 · 스트림 " + streams
+                + "개 · 두 번 실행 0회 · 늦은 UP 으로 삼킨 키 " + lateUpSwallowed + "회");
+    }
+
     /** 시뮬레이터 자체가 앱과 같은 규칙을 쓰는지(빈 껍데기가 아닌지) 확인한다. */
     @Test
     public void simulatorUsesTheSameRulesAsTheApp() {
@@ -970,5 +1226,8 @@ public class StressSimulationTest {
         assertEquals("1.6 스와이프 중복 340ms", 340L, GestureRouter.SWIPE_REPEAT_MS);
         assertEquals("1.6 반동 차단 420ms", 420L, GestureRouter.SWIPE_REBOUND_MS);
         assertEquals("1.6 키 중복 60ms", 60L, KeyDebounce.SAME_KEY_MS);
+        assertEquals("1.7 두 길 중복 창", KeyDebounce.SAME_KEY_MS, MediaKeyRelay.SAME_KEY_MS);
+        assertEquals("1.7 DOWN 만 온 미디어 키 확정 = 홀드 기준 + 120ms",
+                KeyGesture.HOLD_MS + 120L, MediaKeyRelay.SETTLE_MS);
     }
 }
