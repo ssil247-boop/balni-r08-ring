@@ -14,6 +14,7 @@ import android.os.Looper;
 
 import com.balni.r08ring.R;
 import com.balni.r08ring.ble.RingHub;
+import com.balni.r08ring.core.BatteryText;
 import com.balni.r08ring.ui.MainActivity;
 
 /**
@@ -28,6 +29,9 @@ public final class RingKeepAliveService extends Service {
 
     private final Handler handler = new Handler(Looper.getMainLooper());
     private boolean watching;
+
+    /** 배터리·연결 상태가 바뀌면 알림 줄의 '반지 XX%' 를 바로 고친다. */
+    private final RingHub.Observer hubObserver = () -> updateNotification(accessibilityAlive());
 
     private final Runnable watch = new Runnable() {
         @Override
@@ -57,6 +61,7 @@ public final class RingKeepAliveService extends Service {
         super.onCreate();
         createChannel();
         startForeground(NOTIFICATION_ID, buildNotification(accessibilityAlive()));
+        RingHub.get(this).addObserver(hubObserver);
         // 폰 피클 브릿지에 미리 붙어 둔다(안경에 피클이 없을 때 반지 터치가 바로 나가게).
         PickleBridgeClient.get(this).preconnect();
     }
@@ -79,6 +84,7 @@ public final class RingKeepAliveService extends Service {
     public void onDestroy() {
         watching = false;
         handler.removeCallbacksAndMessages(null);
+        RingHub.get(this).removeObserver(hubObserver);
         super.onDestroy();
     }
 
@@ -108,7 +114,11 @@ public final class RingKeepAliveService extends Service {
         Notification.Builder builder = Build.VERSION.SDK_INT >= 26
                 ? new Notification.Builder(this, CHANNEL)
                 : new Notification.Builder(this);
+        RingHub hub = RingHub.get(this);
         String text = accessibilityOn ? "반지 입력 대기 중" : "접근성을 켜면 반지 조작이 됩니다";
+        // 반지 배터리를 알림에서도 바로 본다(사용자 요청 "반지 배터리 표시해주고").
+        // 값이 아직 없으면 '반지 --%' 로 자리를 지킨다.
+        text = text + BatteryText.suffix(hub.battery(), hub.charging());
         return builder
                 .setSmallIcon(R.drawable.ic_ring)
                 .setContentTitle(getString(R.string.keep_alive_title))

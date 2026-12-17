@@ -21,7 +21,7 @@ public class GestureRouterTest {
         RingSettings s = settings();
         GestureRouter router = new GestureRouter(s);
         assertEquals(GestureRouter.Kind.WAIT, router.onTap(0).kind);
-        GestureRouter.Result result = router.flush(400);
+        GestureRouter.Result result = router.flush(520);
         assertEquals(GestureRouter.Kind.SLOT, result.kind);
         assertEquals(1, result.tapCount);
         assertEquals(s.actionFor(result.tapCount), com.balni.r08ring.core.RingAction.SELECT);
@@ -73,7 +73,7 @@ public class GestureRouterTest {
         assertEquals(GestureRouter.Kind.BLOCKED, router.flush(400).kind);
         s.setAlwaysActive(true);
         router.onTap(1000);
-        assertEquals(1, router.flush(1400).tapCount);
+        assertEquals(1, router.flush(1520).tapCount);
     }
 
     @Test
@@ -96,7 +96,7 @@ public class GestureRouterTest {
         RingSettings s = settings();
         GestureRouter router = new GestureRouter(s);
         router.onTap(0);
-        GestureRouter.Result result = router.flush(400);
+        GestureRouter.Result result = router.flush(520);
         assertEquals(GestureRouter.Kind.SLOT, result.kind);
         assertEquals(ComboAction.VOLUME_UP, s.comboUp());
     }

@@ -81,4 +81,18 @@ public class KeyMapTest {
         assertEquals(KeyMap.CMD_NONE, KeyMap.navCommand(KeyEvent.KEYCODE_A));
         assertFalse(KeyMap.isMediaKey(KeyEvent.KEYCODE_VOLUME_UP));
     }
+
+    @Test
+    public void dpadKeysAreToldApartFromMediaKeys() {
+        // 앱 밖에서 안경 다리 터치패드의 방향 키를 가로채지 않으려면 DPAD 를 따로 알아야 한다.
+        assertTrue(KeyMap.isDpadKey(KeyEvent.KEYCODE_DPAD_UP));
+        assertTrue(KeyMap.isDpadKey(KeyEvent.KEYCODE_DPAD_DOWN));
+        assertTrue(KeyMap.isDpadKey(KeyEvent.KEYCODE_DPAD_LEFT));
+        assertTrue(KeyMap.isDpadKey(KeyEvent.KEYCODE_DPAD_RIGHT));
+        assertTrue(KeyMap.isDpadKey(KeyEvent.KEYCODE_DPAD_CENTER));
+        assertFalse(KeyMap.isDpadKey(KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE));
+        assertFalse(KeyMap.isDpadKey(KeyEvent.KEYCODE_MEDIA_NEXT));
+        assertFalse(KeyMap.isDpadKey(KeyEvent.KEYCODE_ENTER));
+        assertFalse(KeyMap.isDpadKey(KeyEvent.KEYCODE_BACK));
+    }
 }

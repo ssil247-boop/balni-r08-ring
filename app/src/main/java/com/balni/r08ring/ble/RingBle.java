@@ -67,6 +67,8 @@ public final class RingBle {
     /** GATT 연결은 됐는데 서비스 탐색이 끝나지 않을 때. */
     private static final long SERVICE_TIMEOUT_MS = 10_000L;
     private static final long BATTERY_POLL_MS = 180_000L;
+    /** CCCD 알림을 켠 직후 배터리 응답이 없을 때 한 번 더 묻는 시각. */
+    private static final long BATTERY_RETRY_MS = 2_000L;
 
     // 화면에 그대로 띄우는 오류 사유. 무엇을 고쳐야 하는지까지 한 줄에 담는다.
     static final String ERROR_SCAN_TIMEOUT = "반지 못 찾음 — 폰 QRing 연결 해제";
@@ -107,6 +109,8 @@ public final class RingBle {
     private int appType = RingProtocol.APP_TYPE_STABLE;
     private boolean inputEnabled = true;
     private String deviceName = "";
+    /** 이번 연결에서 마지막으로 받은 배터리(%). 아직 못 받았으면 -1. */
+    private int lastBattery = -1;
 
     private HealthMetric activeMetric;
     private int lastRaw;
@@ -144,6 +148,16 @@ public final class RingBle {
         if (isReady()) {
             requestBattery();
             scheduleBatteryPoll();
+        }
+    };
+
+    /**
+     * 알림(CCCD)을 켠 직후에 보낸 배터리 요청이 묻히는 경우가 있다. 2초 뒤에도 아직 값이
+     * 없으면 한 번만 다시 물어본다(사용자 요청 "반지 배터리 표시해주고" — 화면에 --% 로 남지 않게).
+     */
+    private final Runnable batteryRetry = () -> {
+        if (isReady() && lastBattery < 0) {
+            requestBattery();
         }
     };
 
@@ -556,7 +570,9 @@ public final class RingBle {
         writing = false;
         gattConnected = false;
         writes.clear();
+        lastBattery = -1;
         handler.removeCallbacks(batteryPoll);
+        handler.removeCallbacks(batteryRetry);
         if (gatt != null) {
             try {
                 gatt.disconnect();
@@ -679,6 +695,8 @@ public final class RingBle {
         }
         requestBattery();
         scheduleBatteryPoll();
+        handler.removeCallbacks(batteryRetry);
+        handler.postDelayed(batteryRetry, BATTERY_RETRY_MS);
     }
 
     private void scheduleReconnect() {
@@ -746,6 +764,8 @@ public final class RingBle {
         if (opcode == RingProtocol.OP_BATTERY) {
             int percent = RingProtocol.batteryPercent(frame);
             if (percent >= 0) {
+                lastBattery = percent;
+                handler.removeCallbacks(batteryRetry);
                 listener.onBattery(percent, RingProtocol.batteryCharging(frame));
             }
             return;

@@ -112,6 +112,23 @@ public final class KeyMap {
     }
 
     /**
+     * 방향/선택(DPAD) 키. 안경 다리 터치패드도 이 키를 보내므로, 앱 밖에서는 반지 이름이
+     * 확인된 기기에서 온 것만 받아야 다른 앱의 커서를 가로채지 않는다.
+     */
+    public static boolean isDpadKey(int code) {
+        switch (code) {
+            case KeyEvent.KEYCODE_DPAD_UP:
+            case KeyEvent.KEYCODE_DPAD_DOWN:
+            case KeyEvent.KEYCODE_DPAD_LEFT:
+            case KeyEvent.KEYCODE_DPAD_RIGHT:
+            case KeyEvent.KEYCODE_DPAD_CENTER:
+                return true;
+            default:
+                return false;
+        }
+    }
+
+    /**
      * 내비게이션/방향 키 — 출처(안경 다리 터치패드, USB 키보드, 반지)와 상관없이
      * 앱 화면 안에서 커서 이동·선택·뒤로가기로 처리해야 하는 키.
      */

@@ -355,4 +355,41 @@ public class HudLayoutTest {
             }
         }
     }
+
+    // ------------------------------------------------ 배터리 표기(1.5)
+
+    @Test
+    public void batteryPlaceholderShowsBeforeTheFirstReading() {
+        for (int[] size : SIZES) {
+            HudModel model = main(HudModel.Link.CONNECTED, -1, false, false, false, true);
+            HudScene scene = HudLayout.build(model, size[0], size[1], metrics);
+            HudItem right = scene.find(HudLayout.ID_STATUS_RIGHT);
+            assertNotNull("값이 없어도 자리를 표시해야 함", right);
+            assertEquals("반지 --%", right.text);
+        }
+    }
+
+    @Test
+    public void batteryPercentAndChargingAreSpelledOutClearly() {
+        HudModel model = main(HudModel.Link.CONNECTED, 82, false, false, false, true);
+        HudScene scene = HudLayout.build(model, 480, 640, metrics);
+        assertEquals("반지 82%", scene.find(HudLayout.ID_STATUS_RIGHT).text);
+
+        model.charging = true;
+        scene = HudLayout.build(model, 480, 640, metrics);
+        assertEquals("충전 82%", scene.find(HudLayout.ID_STATUS_RIGHT).text);
+    }
+
+    @Test
+    public void batteryTextNeverOverlapsTheStatusLine() {
+        for (int[] size : SIZES) {
+            HudModel model = main(HudModel.Link.CONNECTED, 100, true, false, false, true);
+            HudScene scene = HudLayout.build(model, size[0], size[1], metrics);
+            HudItem status = scene.find(HudLayout.ID_STATUS);
+            HudItem right = scene.find(HudLayout.ID_STATUS_RIGHT);
+            assertNotNull(right);
+            assertFalse("상태줄과 배터리가 겹치면 안 됨", status.overlapsText(right));
+            assertTrue(right.right <= size[0]);
+        }
+    }
 }

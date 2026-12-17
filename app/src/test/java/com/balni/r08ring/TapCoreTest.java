@@ -77,4 +77,48 @@ public class TapCoreTest {
         assertEquals(2, core.flushNow());
         assertTrue(core.flush(200) == 0);
     }
+
+    // ------------------------------------------------ 1.5 창·바운스 조정
+
+    @Test
+    public void defaultWindowIsWideEnoughForSmallRingTaps() {
+        assertEquals(480L, TapCore.DEFAULT_WINDOW_MS);
+        assertEquals(35L, TapCore.BOUNCE_MS);
+        TapCore core = new TapCore();
+        assertEquals(TapCore.WAITING, core.onTap(0));
+        assertEquals(TapCore.WAITING, core.onTap(300));
+        assertEquals(TapCore.WAITING, core.onTap(600));
+        assertEquals(4, core.onTap(900));      // 300ms 간격의 4연타도 4터치
+    }
+
+    @Test
+    public void slowTripleTapStillCountsAsThree() {
+        TapCore core = new TapCore();
+        core.onTap(0);
+        core.onTap(380);                       // 예전 창(320ms)에서는 1터치로 끊겼던 간격
+        assertEquals(TapCore.WAITING, core.onTap(760));
+        assertEquals(3, core.flushNow());
+    }
+
+    @Test
+    public void bounceShorterThanBounceIsIgnoredWithNewConstants() {
+        TapCore core = new TapCore();
+        core.onTap(1000);
+        assertEquals(TapCore.IGNORED, core.onTap(1000 + TapCore.BOUNCE_MS - 1));
+        assertEquals(TapCore.WAITING, core.onTap(1000 + TapCore.BOUNCE_MS + 1));
+        assertEquals(2, core.pendingCount());
+    }
+
+    @Test
+    public void deadlineMovesForwardWithEveryTapSoTheTimerCanBeReArmed() {
+        TapCore core = new TapCore();
+        core.onTap(0);
+        long first = core.deadline(0);
+        core.onTap(200);
+        long second = core.deadline(200);
+        assertTrue("두 번째 탭에서 마감이 뒤로 밀려야 함", second > first);
+        assertEquals(680L, second);
+        assertEquals(0, core.flush(second - 1));   // 아직 창 안이면 확정하지 않음
+        assertEquals(2, core.flush(second));       // 새 마감에서 2터치 확정
+    }
 }

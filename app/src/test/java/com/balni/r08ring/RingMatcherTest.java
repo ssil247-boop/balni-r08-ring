@@ -90,4 +90,50 @@ public class RingMatcherTest {
         // 쓸모없이 짧은 이름으로는 아무거나 맞추지 않는다.
         assertFalse(RingMatcher.sameName("R8", "R08 Keyboard"));
     }
+
+    // ------------------------------------------------ 반지 입력 수락 규칙(1.5)
+
+    @Test
+    public void ringNameIsAlwaysAcceptedEvenWhenNotConnected() {
+        assertTrue(RingMatcher.isAcceptableRingInput("R08", false, false, false));
+        assertTrue(RingMatcher.isAcceptableRingInput("QRing Keyboard", false, true, false));
+        assertTrue(RingMatcher.isAcceptableRingInput("Colmi R02", false, false, true));
+    }
+
+    @Test
+    public void hidKeyboardThatCarriesTheRingNameIsAccepted() {
+        assertTrue(RingMatcher.isAcceptableRingInput("R08 Keyboard", "R08-1234", false, true, true));
+        assertTrue(RingMatcher.isAcceptableRingInput("SR08 Keyboard", "SR08_AB12", false, false, false));
+        assertFalse(RingMatcher.isAcceptableRingInput("Rokid Glasses Keyboard", "R08-1234",
+                false, false, true));
+    }
+
+    @Test
+    public void externalOrVirtualDeviceKeysAreAcceptedWhileRingIsConnected() {
+        // 반지가 BLE 로 붙어 있는 동안에는 이름을 몰라도(가상 HID·AVRCP) 반지 입력으로 본다.
+        assertTrue(RingMatcher.isAcceptableRingInput("Virtual", true, false, true));
+        assertTrue(RingMatcher.isAcceptableRingInput(null, true, false, true));
+        assertTrue(RingMatcher.isAcceptableRingInput("AVRCP", true, true, true));
+        // 미디어 키는 출처를 몰라도 반지가 붙어 있으면 반지 것이다.
+        assertTrue(RingMatcher.isAcceptableRingInput("Unknown Device", false, true, true));
+    }
+
+    @Test
+    public void unrelatedDevicesAreRejectedWhenRingIsNotConnected() {
+        assertFalse(RingMatcher.isAcceptableRingInput("Rokid Glasses", false, true, false));
+        assertFalse(RingMatcher.isAcceptableRingInput(null, true, false, false));
+        assertFalse(RingMatcher.isAcceptableRingInput("Galaxy Buds2", true, true, false));
+        // 반지가 붙어 있어도 외부 장치도 미디어 키도 아니면 받지 않는다.
+        assertFalse(RingMatcher.isAcceptableRingInput("Rokid Glasses", false, false, true));
+    }
+
+    @Test
+    public void oldBehaviourWouldHaveDroppedTheseKeys() {
+        // 1.4 까지는 이름에 R08/SR08/QRING/COLMI 가 없으면 전부 버렸다.
+        String[] names = {"Virtual", null, "AVRCP", "Bluetooth Keyboard"};
+        for (String name : names) {
+            assertTrue(String.valueOf(name) + " 는 1.5 에서 받아야 함",
+                    RingMatcher.isAcceptableRingInput(name, true, true, true));
+        }
+    }
 }

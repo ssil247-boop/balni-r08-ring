@@ -9,10 +9,14 @@ package com.balni.r08ring.core;
  */
 public final class TapCore {
 
-    /** 연속 탭으로 인정하는 시간. 너무 길면 한 번 짜릿한 탭 반응이 느려진다. */
-    public static final long DEFAULT_WINDOW_MS = 320L;
+    /**
+     * 연속 탭으로 인정하는 시간. 작은 반지에 손가락이 연달아 닿을 때 2·3·4터치가 하나로
+     * 뭉개지지 않게 320ms 에서 넓혔다. 창이 길어진 만큼 1터치 확정은 늦어지지만, 확정음이
+     * 따로 나므로 사용자는 기다리는 느낌을 받지 않는다.
+     */
+    public static final long DEFAULT_WINDOW_MS = 480L;
     /** 손가락 바운스/키 중복으로 들어오는 같은 탭 무시 구간. */
-    public static final long BOUNCE_MS = 45L;
+    public static final long BOUNCE_MS = 35L;
     public static final int MAX_TAPS = 4;
 
     /** 아무 일도 없이 대기 중 */

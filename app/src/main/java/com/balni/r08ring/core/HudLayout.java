@@ -207,11 +207,9 @@ public final class HudLayout {
         }
         String rightText = "";
         if (model.settings.isBatteryInStatus()) {
-            if (model.battery >= 0) {
-                rightText = "반지 " + model.battery + "%" + (model.charging ? " 충전" : "");
-            } else if (model.link == HudModel.Link.CONNECTED) {
-                rightText = "반지 –";
-            }
+            // 값이 아직 없어도 '반지 --%'로 자리를 지킨다 — 값이 들어와도 글자가 움직이지 않는다.
+            // 충전 중이면 '충전 82%' 로 앞자리를 바꾼다.
+            rightText = BatteryText.label(model.battery, model.charging);
         }
         int rightWidth = 0;
         if (!rightText.isEmpty()) {

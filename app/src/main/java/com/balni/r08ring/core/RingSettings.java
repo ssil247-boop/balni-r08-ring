@@ -21,6 +21,7 @@ public final class RingSettings {
     public static final String KEY_GUARD_MEDIA = "guard_media";
     public static final String KEY_STATUS_BATTERY = "status_battery";
     public static final String KEY_HIDE_SCREEN = "hide_screen";
+    public static final String KEY_SOUND_FEEDBACK = "sound_feedback";
 
     private static final String PREFIX_ACTION = "slot_action_";
     private static final String PREFIX_PACKAGE = "slot_package_";
@@ -38,6 +39,8 @@ public final class RingSettings {
     private boolean mediaGuard = true;
     private boolean batteryInStatus = true;
     private boolean hideScreen = false;
+    /** 터치 확인음 — 반지 터치가 먹었는지 안경 스피커로 알려 준다(기본 켜짐). */
+    private boolean soundFeedback = true;
 
     private final RingAction[] slotActions = {
             RingAction.SELECT, RingAction.BACK, RingAction.PROMPT, RingAction.PHOTO
@@ -205,6 +208,20 @@ public final class RingSettings {
         hideScreen = value;
     }
 
+    /** 터치 확인음(안경 스피커). 켜면 탭·스와이프·확정마다 짧은 소리가 난다. */
+    public boolean isSoundFeedback() {
+        return soundFeedback;
+    }
+
+    public boolean toggleSoundFeedback() {
+        soundFeedback = !soundFeedback;
+        return soundFeedback;
+    }
+
+    public void setSoundFeedback(boolean value) {
+        soundFeedback = value;
+    }
+
     // ---- 저장/복원 ----
 
     public Map<String, String> toMap() {
@@ -220,6 +237,7 @@ public final class RingSettings {
         out.put(KEY_GUARD_MEDIA, Boolean.toString(mediaGuard));
         out.put(KEY_STATUS_BATTERY, Boolean.toString(batteryInStatus));
         out.put(KEY_HIDE_SCREEN, Boolean.toString(hideScreen));
+        out.put(KEY_SOUND_FEEDBACK, Boolean.toString(soundFeedback));
         for (int i = 0; i < slotActions.length; i++) {
             out.put(PREFIX_ACTION + (i + 1), slotActions[i].id);
             if (slotPackages[i] != null) {
@@ -245,6 +263,7 @@ public final class RingSettings {
         settings.mediaGuard = bool(in, KEY_GUARD_MEDIA, true);
         settings.batteryInStatus = bool(in, KEY_STATUS_BATTERY, true);
         settings.hideScreen = bool(in, KEY_HIDE_SCREEN, false);
+        settings.soundFeedback = bool(in, KEY_SOUND_FEEDBACK, true);
         for (int i = 0; i < settings.slotActions.length; i++) {
             settings.slotActions[i] = RingAction.fromId(in.get(PREFIX_ACTION + (i + 1)),
                     RingSettings.defaults().slotActions[i]);

@@ -120,7 +120,7 @@ public class RingSettingsTest {
     public void extrasListCoversEveryFeature() {
         RingSettings s = RingSettings.defaults();
         List<ExtraList.Row> rows = ExtraList.rows(s);
-        assertEquals(13, rows.size());
+        assertEquals(14, rows.size());
         assertEquals("안정", rows.get(0).value);
         assertEquals("꺼짐", rows.get(1).value);
         assertFalse(rows.get(2).enabled);
@@ -158,5 +158,37 @@ public class RingSettingsTest {
         assertTrue(ExtraList.isHealth(ExtraList.ID_HEALTH_HEART));
         assertFalse(ExtraList.activate(RingSettings.defaults(), ExtraList.ID_HEALTH_HEART));
         assertNotNull(ExtraList.healthMetric(ExtraList.ID_HEALTH_TEMP));
+    }
+
+    @Test
+    public void soundFeedbackIsOnByDefaultAndCanBeTurnedOff() {
+        RingSettings s = RingSettings.defaults();
+        assertTrue(s.isSoundFeedback());
+        List<ExtraList.Row> rows = ExtraList.rows(s);
+        ExtraList.Row sound = null;
+        for (ExtraList.Row row : rows) {
+            if (ExtraList.ID_SOUND_FEEDBACK.equals(row.id)) {
+                sound = row;
+            }
+        }
+        assertNotNull("부가기능에 '터치 확인음' 줄이 있어야 함", sound);
+        assertEquals("터치 확인음", sound.label);
+        assertEquals("켜짐", sound.value);
+        assertTrue(sound.isSwitch());
+
+        assertTrue(ExtraList.activate(s, ExtraList.ID_SOUND_FEEDBACK));
+        assertFalse(s.isSoundFeedback());
+        assertTrue(ExtraList.activate(s, ExtraList.ID_SOUND_FEEDBACK));
+        assertTrue(s.isSoundFeedback());
+    }
+
+    @Test
+    public void soundFeedbackSettingSurvivesSaveAndRestore() {
+        RingSettings s = RingSettings.defaults();
+        s.toggleSoundFeedback();
+        RingSettings restored = RingSettings.fromMap(s.toMap());
+        assertFalse(restored.isSoundFeedback());
+        // 예전 저장값(sound_feedback 키 없음)은 켜짐으로 복원된다 — 1.4 에서 올라온 사용자도 소리를 듣는다.
+        assertTrue(RingSettings.fromMap(new HashMap<>()).isSoundFeedback());
     }
 }

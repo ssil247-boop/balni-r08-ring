@@ -19,6 +19,7 @@ import android.view.View;
 import android.view.WindowManager;
 import android.widget.Toast;
 
+import com.balni.r08ring.audio.RingSound;
 import com.balni.r08ring.ble.RingBle;
 import com.balni.r08ring.ble.RingHub;
 import com.balni.r08ring.ble.RingMatcher;
@@ -32,6 +33,7 @@ import com.balni.r08ring.core.HudScene;
 import com.balni.r08ring.core.RingAction;
 import com.balni.r08ring.core.RingSettings;
 import com.balni.r08ring.core.TextMetrics;
+import com.balni.r08ring.core.ToneGen;
 import com.balni.r08ring.input.KeyMap;
 import com.balni.r08ring.input.MoveGate;
 import com.balni.r08ring.service.PickleBridgeClient;
@@ -114,6 +116,8 @@ public final class MainActivity extends Activity implements HudView.Listener, Ri
         hud = new HudView(this);
         hud.setListener(this);
         setContentView(hud);
+        // 첫 터치부터 확인음이 늦지 않게 파형을 미리 만들어 둔다.
+        RingSound.get(this).preload();
         loadApps();
         requestMissingPermissions(false);
         hud.addOnLayoutChangeListener((view, left, top, right, bottom, oldLeft, oldTop, oldRight, oldBottom) -> render());
@@ -184,7 +188,9 @@ public final class MainActivity extends Activity implements HudView.Listener, Ri
             // "연결 오류" 만 띄우지 않고, 왜 안 되는지(권한·미발견·서비스 없음)를 함께 보여 준다.
             model.linkDetail = hub.detail() == null ? "" : hub.detail();
         }
-        model.battery = hub.settings().isBatteryInStatus() ? hub.battery() : -1;
+        // 배터리 값은 설정과 무관하게 늘 넘긴다 — 보일지 말지는 HudLayout 이 '반지 배터리 표시' 설정으로 정한다.
+        // (예전에는 설정이 꺼져 있을 때 -1 을 넘겨서, 새 '반지 --%' 표기가 꺼진 설정에서도 뜰 수 있었다.)
+        model.battery = hub.battery();
         model.charging = hub.charging();
         model.settings = hub.settings();
         model.slotLabels = hub.settings().slotLabels(packageLabels());
@@ -327,6 +333,8 @@ public final class MainActivity extends Activity implements HudView.Listener, Ri
         } else if (action.startsWith(HudLayout.PREFIX_LIST)) {
             int index = Integer.parseInt(action.substring(HudLayout.PREFIX_LIST.length()));
             activateListRow(index);
+            // 목록 줄을 실행했을 때도 '먹었다'는 확인음(터치 확인음이 켜져 있을 때만).
+            cue(ToneGen.Cue.CONFIRM);
         }
         render();
     }
@@ -494,7 +502,7 @@ public final class MainActivity extends Activity implements HudView.Listener, Ri
         if (!KeyMap.isMappedKey(code)) {
             return super.dispatchKeyEvent(event);
         }
-        boolean ringInput = isRingInput(event.getDevice()) || event.getDevice() == null;
+        boolean ringInput = isRingInput(event.getDevice(), code);
         if (ringInput) {
             // 반지(또는 출처를 알 수 없는 입력)는 1~4터치·콤보·홀드 규칙을 그대로 쓴다.
             if (handleRingKey(event)) {
@@ -571,10 +579,9 @@ public final class MainActivity extends Activity implements HudView.Listener, Ri
         if (event.getAction() != KeyEvent.ACTION_UP) {
             return true;
         }
-        if (event.getKeyCode() != downKey) {
-            return true;
-        }
-        long duration = event.getEventTime() - downAt;
+        // DOWN 없이 UP 만 들어오는 HID/AVRCP 입력도 짧은 탭·스와이프로 본다.
+        long duration = (downKey == KeyEvent.KEYCODE_UNKNOWN || event.getKeyCode() != downKey)
+                ? 0L : event.getEventTime() - downAt;
         downKey = KeyEvent.KEYCODE_UNKNOWN;
         int code = event.getKeyCode();
         if (code == KeyEvent.KEYCODE_BACK || code == KeyEvent.KEYCODE_ESCAPE) {
@@ -606,13 +613,15 @@ public final class MainActivity extends Activity implements HudView.Listener, Ri
         RingSettings settings = hub.settings();
         switch (result.kind) {
             case WAIT:
-                if (!pendingFlush) {
-                    pendingFlush = true;
-                    long delay = Math.max(1L, router.deadline(SystemClock.uptimeMillis()) - SystemClock.uptimeMillis());
-                    handler.postDelayed(flushRunnable, delay);
-                }
+                // 탭 하나가 먹었다 — 바로 '틱'. 창은 매번 새 마감 시각으로 다시 건다.
+                cue(ToneGen.Cue.TAP);
+                handler.removeCallbacks(flushRunnable);
+                pendingFlush = true;
+                long delay = Math.max(1L, router.deadline(SystemClock.uptimeMillis()) - SystemClock.uptimeMillis());
+                handler.postDelayed(flushRunnable, delay);
                 break;
             case SLOT: {
+                cue(ToneGen.Cue.CONFIRM);
                 RingAction action = settings.actionFor(result.tapCount);
                 if (action == RingAction.SELECT) {
                     activateFocused();
@@ -625,24 +634,40 @@ public final class MainActivity extends Activity implements HudView.Listener, Ri
                 break;
             }
             case COMBO_UP:
+                cue(ToneGen.Cue.CONFIRM);
                 RingActions.runCombo(this, settings.comboUp());
                 break;
             case COMBO_DOWN:
+                cue(ToneGen.Cue.CONFIRM);
                 RingActions.runCombo(this, settings.comboDown());
                 break;
             case HOLD:
+                cue(ToneGen.Cue.CONFIRM);
                 RingActions.runHold(this, settings.holdAction());
                 render();
                 break;
             case MOVE_FORWARD:
+                cue(ToneGen.Cue.SWIPE_DOWN);
                 moveFocus(true);
                 break;
             case MOVE_BACKWARD:
+                cue(ToneGen.Cue.SWIPE_UP);
                 moveFocus(false);
+                break;
+            case BLOCKED:
+                cue(ToneGen.Cue.BLOCKED);
                 break;
             default:
                 break;
         }
+    }
+
+    /** 설정에서 '터치 확인음'이 켜져 있을 때만 소리를 낸다. */
+    private void cue(ToneGen.Cue sound) {
+        if (hub == null || !hub.settings().isSoundFeedback()) {
+            return;
+        }
+        RingSound.get(this).play(sound);
     }
 
     private void activateFocused() {
@@ -847,14 +872,31 @@ public final class MainActivity extends Activity implements HudView.Listener, Ri
      * ('SMART RING' 같은 낱말 함정은 RingMatcher 가 걸러 낸다), BLE 로 붙은 반지 이름과
      * 같은 HID 키보드 장치면 반지로 본다.
      */
-    private boolean isRingInput(InputDevice device) {
-        if (device == null || device.getName() == null) {
-            return false;
-        }
-        String name = device.getName();
-        if (RingMatcher.looksLikeRingName(name)) {
+    private boolean isRingInput(InputDevice device, int keyCode) {
+        String name = device == null ? null : device.getName();
+        String ringName = hub == null ? null : hub.deviceName();
+        // 이름으로 반지가 확인되면(또는 BLE 로 붙은 반지와 같은 이름이면) 어떤 키든 반지 것이다.
+        if (RingMatcher.looksLikeRingName(name)
+                || (ringName != null && RingMatcher.sameName(name, ringName))) {
             return true;
         }
-        return hub != null && RingMatcher.sameName(name, hub.deviceName());
+        boolean external = device == null
+                || (name != null && name.toLowerCase(java.util.Locale.US).contains("virtual"))
+                || isExternalDevice(device);
+        if (!RingMatcher.isAcceptableRingInput(name, ringName, external,
+                KeyMap.isMediaKey(keyCode), hub != null && hub.isConnected())) {
+            return false;
+        }
+        // 이름을 모르는 외부 장치의 방향·뒤로 키는 안경 다리 터치패드·키보드의 것일 수 있으므로
+        // 반지 전용 처리로 가로채지 않는다(커서 이동은 아래 DPAD 경로가 맡는다).
+        return !KeyMap.isDpadKey(keyCode) && !KeyMap.isBackKey(keyCode);
+    }
+
+    private static boolean isExternalDevice(InputDevice device) {
+        try {
+            return device.isExternal();
+        } catch (RuntimeException exception) {
+            return false;
+        }
     }
 }

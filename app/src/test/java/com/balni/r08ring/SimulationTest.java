@@ -78,14 +78,14 @@ public class SimulationTest {
     public void oneToFourTapsRunTheirDefaultActionsInOrder() {
         Session session = new Session();
         session.tap(0);
-        session.tick(400);                 // 1터치 → 선택
+        session.tick(520);                 // 1터치 → 선택 (창 480ms)
         session.tap(1000);
         session.tap(1120);
-        session.tick(1500);                // 2터치 → 뒤로
+        session.tick(1700);                // 2터치 → 뒤로
         session.tap(2000);
         session.tap(2100);
         session.tap(2200);
-        session.tick(2600);                // 3터치 → 프롬프트
+        session.tick(2800);                // 3터치 → 프롬프트
         session.tap(3000);
         session.tap(3100);
         session.tap(3200);
@@ -114,7 +114,7 @@ public class SimulationTest {
         session.log.clear();
         session.settings.setAlwaysActive(true);
         session.tap(2000);
-        session.tick(2400);
+        session.tick(2520);
         assertEquals(List.of("SELECT"), session.log);
     }
 
@@ -151,7 +151,7 @@ public class SimulationTest {
         session.log.clear();
         session.settings.toggleHoldEnabled();
         session.hold(2000);
-        session.tick(2400);                // 홀드가 꺼지면 탭으로 처리
+        session.tick(2520);                // 홀드가 꺼지면 탭으로 처리(창 480ms)
         assertEquals(List.of("SELECT"), session.log);
     }
 
@@ -163,7 +163,7 @@ public class SimulationTest {
         session.tap(0);
         session.tap(100);
         session.tap(200);
-        session.tick(600);
+        session.tick(700);
         assertEquals(List.of("LAUNCH_APP:com.rokid.os.sprite.launcher"), session.log);
     }
 

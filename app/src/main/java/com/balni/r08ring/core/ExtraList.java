@@ -18,6 +18,7 @@ public final class ExtraList {
     public static final String ID_GUARD_MEDIA = "guard.media";
     public static final String ID_STATUS_BATTERY = "status.battery";
     public static final String ID_HIDE_SCREEN = "hide.screen";
+    public static final String ID_SOUND_FEEDBACK = "sound.feedback";
     public static final String ID_HEALTH_HEART = "health.heart";
     public static final String ID_HEALTH_SPO2 = "health.spo2";
     public static final String ID_HEALTH_TEMP = "health.temp";
@@ -59,6 +60,8 @@ public final class ExtraList {
         rows.add(new Row(ID_GUARD_MEDIA, "미디어 키 충돌 방지", onOff(settings.isMediaGuard()), Kind.SWITCH, true));
         rows.add(new Row(ID_STATUS_BATTERY, "반지 배터리 표시", onOff(settings.isBatteryInStatus()), Kind.SWITCH, true));
         rows.add(new Row(ID_HIDE_SCREEN, "화면 가리기", onOff(settings.isHideScreen()), Kind.SWITCH, true));
+        // 맨 아래 스위치 묶음에 '터치 확인음' — 사용자 요청 "터치가 먹었는지 안경에서 소리나게".
+        rows.add(new Row(ID_SOUND_FEEDBACK, "터치 확인음", onOff(settings.isSoundFeedback()), Kind.SWITCH, true));
         rows.add(new Row(ID_HEALTH_HEART, "심박수 재기", "측정", Kind.ACTION, true));
         rows.add(new Row(ID_HEALTH_SPO2, "산소포화도 재기", "측정", Kind.ACTION, true));
         rows.add(new Row(ID_HEALTH_TEMP, "체온 재기", "측정", Kind.ACTION, true));
@@ -127,6 +130,9 @@ public final class ExtraList {
                 return true;
             case ID_HIDE_SCREEN:
                 settings.toggleHideScreen();
+                return true;
+            case ID_SOUND_FEEDBACK:
+                settings.toggleSoundFeedback();
                 return true;
             default:
                 return false;

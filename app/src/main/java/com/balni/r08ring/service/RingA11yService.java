@@ -12,11 +12,13 @@ import android.view.InputDevice;
 import android.view.KeyEvent;
 import android.view.accessibility.AccessibilityEvent;
 
+import com.balni.r08ring.audio.RingSound;
 import com.balni.r08ring.ble.RingHub;
 import com.balni.r08ring.ble.RingMatcher;
 import com.balni.r08ring.core.GestureRouter;
 import com.balni.r08ring.core.GuardPolicy;
 import com.balni.r08ring.core.RingSettings;
+import com.balni.r08ring.core.ToneGen;
 import com.balni.r08ring.input.KeyMap;
 
 
@@ -76,6 +78,8 @@ public final class RingA11yService extends AccessibilityService {
         hub.addObserver(hubObserver);
         router = new GestureRouter(hub.settings());
         refreshGuards();
+        // 확인음은 터치 순간에 바로 나야 하므로 미리 만들어 둔다.
+        RingSound.get(this).preload();
         // 화면이 떠 있으면 '접근성 켜기' 버튼을 바로 지울 수 있게 알린다.
         hub.notifyObservers();
         Log.i(TAG, "반지 접근성 서비스 시작");
@@ -121,15 +125,19 @@ public final class RingA11yService extends AccessibilityService {
             // 우리 앱 화면에서는 Activity 가 직접 다룬다.
             return false;
         }
-        if (!isRingDevice(event.getDevice())) {
+        int keyCode = event.getKeyCode();
+        if (!isRingDevice(event, keyCode)) {
             return false;
         }
         RingSettings settings = RingHub.get(this).settings();
         if (!settings.inputEnabled()) {
             // 절전 모드: 입력을 소비만 하고 아무 동작도 하지 않는다.
+            // 다만 '눌렸다'는 사실은 낮은 '뚜' 소리로 알려 준다(안 먹은 것과 구분되게).
+            if (event.getAction() == KeyEvent.ACTION_DOWN && event.getRepeatCount() == 0) {
+                cue(ToneGen.Cue.BLOCKED);
+            }
             return true;
         }
-        int keyCode = event.getKeyCode();
         long now = SystemClock.uptimeMillis();
         if (event.getAction() == KeyEvent.ACTION_DOWN) {
             if (event.getRepeatCount() > 0) {
@@ -154,10 +162,10 @@ public final class RingA11yService extends AccessibilityService {
             swallowPress = false;
             return true;
         }
-        if (keyCode != downKey) {
-            return isMapped(keyCode);
-        }
-        long duration = event.getEventTime() - downAt;
+        // HID·AVRCP 로 들어온 키는 DOWN 없이 UP 만 오기도 한다(반지가 키를 '누름' 상태로
+        // 보내지 않는 모드). 그때도 짧은 탭/스와이프로 처리해야 터치가 먹는다.
+        long duration = (downKey == KeyEvent.KEYCODE_UNKNOWN || keyCode != downKey)
+                ? 0L : event.getEventTime() - downAt;
         downKey = KeyEvent.KEYCODE_UNKNOWN;
         lastConsumedAt = now;
 
@@ -194,36 +202,55 @@ public final class RingA11yService extends AccessibilityService {
         RingSettings settings = RingHub.get(this).settings();
         switch (result.kind) {
             case WAIT:
-                if (!pendingFlush) {
-                    pendingFlush = true;
-                    long delay = Math.max(1L, router.deadline(SystemClock.uptimeMillis()) - SystemClock.uptimeMillis());
-                    handler.postDelayed(flushRunnable, delay);
-                }
+                // 탭이 하나 먹었다 — 바로 '틱'.
+                cue(ToneGen.Cue.TAP);
+                // 창을 매번 새 마감 시각으로 다시 건다. 예전에는 pendingFlush 만 보고 있어서
+                // 두 번째 탭이 와도 타이머가 연장되지 않아 2·3터치가 1터치로 확정됐다.
+                handler.removeCallbacks(flushRunnable);
+                pendingFlush = true;
+                long delay = Math.max(1L, router.deadline(SystemClock.uptimeMillis()) - SystemClock.uptimeMillis());
+                handler.postDelayed(flushRunnable, delay);
                 break;
             case SLOT:
+                cue(ToneGen.Cue.CONFIRM);
                 RingActions.run(this, settings.actionFor(result.tapCount),
                         settings.launchPackageFor(result.tapCount));
                 break;
             case COMBO_UP:
+                cue(ToneGen.Cue.CONFIRM);
                 RingActions.runCombo(this, settings.comboUp());
                 break;
             case COMBO_DOWN:
+                cue(ToneGen.Cue.CONFIRM);
                 RingActions.runCombo(this, settings.comboDown());
                 break;
             case HOLD:
+                cue(ToneGen.Cue.CONFIRM);
                 RingActions.runHold(this, settings.holdAction());
                 break;
             case MOVE_FORWARD:
+                cue(ToneGen.Cue.SWIPE_DOWN);
                 navigator().move(true);
                 break;
             case MOVE_BACKWARD:
+                cue(ToneGen.Cue.SWIPE_UP);
                 navigator().move(false);
                 break;
             case BLOCKED:
+                cue(ToneGen.Cue.BLOCKED);
+                break;
             case NOTHING:
             default:
                 break;
         }
+    }
+
+    /** 설정에서 '터치 확인음'이 켜져 있을 때만 소리를 낸다. */
+    private void cue(ToneGen.Cue sound) {
+        if (!RingHub.get(this).settings().isSoundFeedback()) {
+            return;
+        }
+        RingSound.get(this).play(sound);
     }
 
     @Override
@@ -255,22 +282,45 @@ public final class RingA11yService extends AccessibilityService {
         return RingHub.get(this).isMainForeground();
     }
 
-    private boolean isRingDevice(InputDevice device) {
-        if (device == null) {
+    private boolean isRingDevice(KeyEvent event, int keyCode) {
+        InputDevice device = event.getDevice();
+        String name = device == null ? null : device.getName();
+        RingHub hub = RingHub.get(this);
+        String ringName = hub.deviceName();
+        boolean ringConnected = hub.isConnected();
+        boolean external = isExternalSource(device, name);
+        if (!RingMatcher.isAcceptableRingInput(name, ringName, external,
+                KeyMap.isMediaKey(keyCode), ringConnected)) {
             return false;
         }
-        String name = device.getName();
-        if (name == null) {
-            return false;
-        }
-        // 이름이 R08 뿐 아니라 SR08·QRing·Colmi 등이면 반지다(RingMatcher). 여기서 놓치면
-        // 미디어 키가 시스템으로 새어 음악이 재생된다.
-        if (RingMatcher.looksLikeRingName(name)) {
+        // 이름으로 반지가 확인되면 어떤 키든 반지 것이다.
+        if (RingMatcher.looksLikeRingName(name)
+                || (ringName != null && RingMatcher.sameName(name, ringName))) {
             return true;
         }
-        // BLE 로 붙은 반지와 같은 이름의 HID 입력 장치도 반지다.
-        RingHub hub = RingHub.get(this);
-        return RingMatcher.sameName(name, hub.deviceName());
+        // 이름으로는 반지가 아닌 외부 장치(블루투스 키보드·리모컨)일 때:
+        // 안경 다리 터치패드의 DPAD·뒤로·볼륨 키까지 가로채면 다른 앱의 커서가 멈춘다.
+        // 그래서 앱 밖에서는 반지가 보내는 미디어/탭 키만 받는다.
+        return !(KeyMap.isDpadKey(keyCode) || KeyMap.isBackKey(keyCode)
+                || KeyMap.isVolumeOrPageKey(keyCode));
+    }
+
+    /**
+     * 입력 장치를 알 수 없거나(device == null) 외부·가상 장치인지. 반지가 HID 키보드나 가상
+     * 입력으로 다시 붙으면 이름이 {@code Virtual} 이 되거나 isExternal() 이 참이 된다.
+     */
+    private static boolean isExternalSource(InputDevice device, String name) {
+        if (device == null) {
+            return true;
+        }
+        if (name != null && name.toLowerCase(java.util.Locale.US).contains("virtual")) {
+            return true;
+        }
+        try {
+            return device.isExternal();
+        } catch (RuntimeException exception) {
+            return false;
+        }
     }
 
     private boolean isTapKey(int keyCode) {

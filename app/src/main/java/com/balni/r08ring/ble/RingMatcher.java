@@ -86,6 +86,51 @@ public final class RingMatcher {
     }
 
     /**
+     * 반지에서 온 키로 받아들일지 판단하는 순수 규칙.
+     *
+     * <p>예전에는 입력 장치 이름에 R08·SR08·QRING·COLMI 가 들어 있어야만 반지로 인정해서,
+     * 반지가 안드로이드의 <b>블루투스 HID 키보드</b>나 <b>AVRCP 미디어 키</b>, 또는 이름이
+     * {@code Virtual} 인 가상 입력으로 다시 붙는 순간 키가 통째로 버려졌다 — 사용자가 말한
+     * "링이 작동 터치 및 스와이프가 잘 안 되지" 의 원인이다.</p>
+     *
+     * <p>그래서 반지가 BLE 로 붙어 있는 동안(ringConnected)에는, 출처가 분명한 외부 입력
+     * 장치(isExternal)이거나 반지가 보내는 미디어 키(isMediaOrMappedKey)면 반지 입력으로 본다.
+     * 장치를 알 수 없는 경우(device == null, 이름이 {@code Virtual})는 부르는 쪽이
+     * isExternal=true 로 넘긴다.</p>
+     *
+     * @param deviceName         키를 보낸 입력 장치 이름(null 가능)
+     * @param isExternal         장치를 알 수 없거나 외부(블루투스·USB·가상) 장치로 보이는지
+     * @param isMediaOrMappedKey 반지가 안정 모드에서 보내는 미디어 키(또는 반지 조작 키)인지
+     * @param ringConnected      BLE 로 반지가 붙어 있는지
+     */
+    public static boolean isAcceptableRingInput(String deviceName, boolean isExternal,
+                                                boolean isMediaOrMappedKey, boolean ringConnected) {
+        return isAcceptableRingInput(deviceName, null, isExternal, isMediaOrMappedKey, ringConnected);
+    }
+
+    /**
+     * {@link #isAcceptableRingInput(String, boolean, boolean, boolean)} 에 'BLE 로 붙은 반지 이름'까지
+     * 넘기는 판. HID 로 다시 붙어 이름이 조금 달라진 반지("R08 Keyboard")도 같은 기기로 본다.
+     */
+    public static boolean isAcceptableRingInput(String deviceName, String ringDeviceName,
+                                                boolean isExternal, boolean isMediaOrMappedKey,
+                                                boolean ringConnected) {
+        // ① 이름이 반지로 보이거나, BLE 로 붙은 반지와 같은 이름이면 언제나 반지다.
+        if (looksLikeRingName(deviceName)) {
+            return true;
+        }
+        if (ringDeviceName != null && !ringDeviceName.isEmpty()
+                && sameName(deviceName, ringDeviceName)) {
+            return true;
+        }
+        // ② 이름으로 알 수 없어도, 반지가 붙어 있는 동안 들어온 외부/가상 장치 키·미디어 키는 반지 입력.
+        if (!ringConnected) {
+            return false;
+        }
+        return isExternal || isMediaOrMappedKey;
+    }
+
+    /**
      * BLE 로 연결된 반지 이름과 안드로이드 입력 장치(InputDevice) 이름이 사실상 같은지.
      *
      * <p>HID 키보드로 다시 붙은 반지는 BLE 이름("R08-1234" 등)과 입력 장치 이름

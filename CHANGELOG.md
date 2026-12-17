@@ -1,5 +1,66 @@
 # 변경 기록
 
+## 1.5 (2026-12-17)
+
+사용자 요청 — **"터치가 잘안먹어. 터치가 먹었는지 안경에서 소리나게해줘. 왜 링이 작동터치 및 스와이프가 잘안되지?"**, **"반지 배터리 표시해주고"**.
+
+터치가 안 먹는 원인은 세 가지가 겹쳐 있었습니다 — ① 반지 키가 블루투스 HID/AVRCP/가상 입력으로 들어오면
+이름 검사에서 통째로 버려짐, ② 2·3터치 때 확정 타이머가 연장되지 않아 1터치로 확정됨,
+③ 연속 탭 창(320ms)이 작은 반지에 너무 좁음. 셋을 모두 고치고, 눈이 아니라 귀로 확인할 수 있게
+**짧은 확인음**을 넣었습니다.
+
+### 터치 확인음 — 안경 스피커로 바로
+- `core/ToneGen`(순수 파형) + `audio/RingSound`(재생). 파형은 앱이 켜질 때 미리 16비트 PCM 으로
+  계산해 두고, 소리마다 `AudioTrack`(MODE_STATIC) 하나에 미리 채워 둡니다. 재생은
+  `stop() → reloadStaticData() → play()` 뿐이라 버퍼 쓰기·리샘플링이 없습니다. AudioTrack 을 만들 수
+  없는 기기에서는 `ToneGenerator` 시스템 음으로 같은 뜻을 전합니다.
+- 안경은 블루투스(A2DP) 스피커로 붙어 있어 `USAGE_MEDIA` 로 보내 안경 쪽으로 소리가 가게 했고,
+  재생은 전용 스레드에서 해 접근성 서비스의 키 처리(메인 스레드)를 막지 않습니다.
+- 소리 구분: **탭 = 틱(1100Hz·22ms)**, **위 스와이프 = 톡(1350Hz)**, **아래 = 톡(880Hz)**,
+  **동작 확정(1~4터치·홀드·콤보) = 띠릭(980→1320Hz 두 음·42ms)**, **절전 차단 = 뚜(360Hz·55ms)**.
+  시작·끝에 3ms 페이드를 넣어 '지직' 잡음 없이 끊깁니다.
+- `RingSettings.soundFeedback`(기본 **켜짐**) + 부가기능 **14번째 줄 "터치 확인음"** 으로 끄고 켭니다.
+  `RingA11yService`(앱 밖)와 `MainActivity`(앱 안) 모두 같은 순간에 같은 소리를 냅니다.
+
+### 반지 입력 필터 완화 — 왜 터치가 버려졌나
+- 예전 `RingA11yService.isRingDevice()` 는 입력 장치 이름에 `R08/SR08/QRING/COLMI` 가 없거나
+  `event.getDevice()` 가 null 이면 **전부 무시**했습니다. 반지가 안드로이드 블루투스 HID 키보드나
+  AVRCP 미디어 키, 이름이 `Virtual` 인 가상 입력으로 다시 붙는 순간 키가 사라졌습니다.
+- `RingMatcher.isAcceptableRingInput(deviceName, isExternal, isMediaOrMappedKey, ringConnected)`
+  (+BLE 반지 이름까지 넘기는 오버로드)로 규칙을 한 곳에 모았습니다.
+  ① 이름이 반지이거나 BLE 로 붙은 반지와 같은 이름이면 언제나 수락,
+  ② 이름을 알 수 없어도 **반지가 BLE 로 연결 중**이면 외부(블루투스·USB·가상) 장치 키 또는
+  `MEDIA_PLAY_PAUSE/PLAY/PAUSE/NEXT/PREVIOUS` 를 수락(`device == null`, `Virtual` 포함).
+- 다만 앱 **밖**에서는 안경 다리 터치패드의 `DPAD_LEFT/RIGHT/UP/DOWN/CENTER` 와 뒤로·볼륨 키를
+  반지 이름이 확인된 경우에만 받습니다 — 다른 앱의 커서·볼륨을 가로채지 않기 위해서입니다.
+
+### 연속 터치 타이머 버그 · 창 넓힘
+- `TapCore.DEFAULT_WINDOW_MS` 320 → **480ms**, `BOUNCE_MS` 45 → **35ms**. 작은 반지에 손가락이
+  연달아 닿을 때 2·3·4터치가 하나로 뭉개지지 않습니다(느린 3연타도 3터치).
+- `RingA11yService.dispatch(WAIT)`·`MainActivity.handleResult(WAIT)` 이 `if (!pendingFlush)` 만 보고
+  있어 **두 번째 탭에서 타이머가 연장되지 않았습니다**. 이제 매번 `removeCallbacks(flushRunnable)`
+  후 새 마감 시각으로 다시 예약합니다 → 2·3터치가 제대로 이어집니다.
+- HID/AVRCP 로 `ACTION_DOWN` 없이 `ACTION_UP` 만 오는 경우에도 `duration = 0` 인 짧은 탭/스와이프로
+  처리합니다(예전에는 `downKey` 불일치로 버려졌습니다).
+
+### 반지 배터리 표시
+- `RingBle`: CCCD 알림(`onDescriptorWrite` → `onNotificationsReady`) 직후 `requestBattery()` 를 보내고,
+  **2초 뒤에도 값이 없으면(`lastBattery < 0`) 한 번 더** 요청합니다. 값이 오면 대기 요청은 취소.
+- `core/BatteryText` 로 표기를 한 곳에 모았습니다 — 값이 없으면 **`반지 --%`**(자리를 지켜 값이 와도
+  글자가 움직이지 않음), 보통 **`반지 82%`**, 충전 중 **`충전 82%`**. 안경 상단 오른쪽이 늘 이 표기를 씁니다.
+- `RingKeepAliveService` 상단 알림도 `반지 입력 대기 중 · 반지 82%` 처럼 배터리를 함께 보여 주고,
+  배터리·연결이 바뀌면 `RingHub` 옵저버로 알림을 즉시 갱신합니다.
+
+### 검증
+- 단위 테스트 **162개 전부 통과** — `:spp` 27개 + `:app` 135개(1.4 의 108 + 신규 27:
+  `ToneGenTest` 9, `RingMatcherTest` 5, `TapCoreTest` 4, `HudLayoutTest` 3, `BatteryTextTest` 3,
+  `RingSettingsTest` 2, `KeyMapTest` 1). 창이 480ms 로 넓어진 것에 맞춰 시각을 고친 기존 테스트:
+  `GestureRouterTest` 3건, `SimulationTest` 4건(검사하는 동작은 그대로).
+- HUD 검증 30조합(15화면 × 480×640·480×480) **글자 겹침 0건 / 넘침 0건 / 화면 밖 0건** 통과,
+  `docs/` 미리보기 재생성(부가기능 14줄 포함).
+- 릴리스 APK 두 개 모두 1.0~1.4 와 같은 debug 키로 서명: `balni-r08-ring-1.5.apk`(versionCode 6 / 1.5),
+  `balni-r08-phone-bridge-1.4.apk`(versionCode 1 / 1.4, 변경 없음).
+
 ## 1.4 (2026-12-17)
 
 사용자 요청 — **"기능선택사항에 피클앱을 음성으로 실행시키는것 추가해줄수 있어. 반지터치로 실행시 하이로키드 ai말구 너를 불러서 질문하게"**, **"그것도 한번에 만들어줘"**.
