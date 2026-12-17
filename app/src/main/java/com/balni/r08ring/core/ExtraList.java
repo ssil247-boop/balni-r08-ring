@@ -158,6 +158,10 @@ public final class ExtraList {
         switch (action) {
             case PROMPT:
                 return "AI";
+            case HI_ROKID:
+                return "하이로키드";
+            case PICKLE_AI:
+                return "피클";
             case HIDE_SCREEN:
                 return "가리기";
             case PHOTO:

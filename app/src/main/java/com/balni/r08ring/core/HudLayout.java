@@ -149,7 +149,7 @@ public final class HudLayout {
 
         scene.items.add(HudItem.box(ID_EXTRAS_BOX, contentLeft, extrasTop, contentRight, extrasTop + extrasH,
                 ACTION_EXTRAS, ACTION_EXTRAS.equals(model.focusAction), false));
-        int extrasPad = Math.round(labelSize * 0.7f);
+        int extrasPad = Math.max(Math.round(labelSize * 0.7f), clamp(Math.round(Math.min(w, h) * 0.030f), 12, 18));
         String extrasValue = "›";
         float extrasValueWidth = tm.width(extrasValue, labelSize, true);
         int extrasLabelRight = contentRight - extrasPad - Math.round(extrasValueWidth) - gap;
@@ -160,7 +160,6 @@ public final class HudLayout {
         scene.items.add(HudItem.text(ID_EXTRAS_VALUE, extrasLabelRight + gap, extrasTop,
                 contentRight - extrasPad, extrasTop + extrasH, extrasValue, labelSize, true,
                 HudItem.ALIGN_RIGHT, false));
-        focusable(scene, ID_EXTRAS_BOX, ACTION_EXTRAS, contentLeft, extrasTop);
 
         // 4개 터치 줄은 남는 공간을 나눠 가진다.
         int rowsTop = y;
@@ -171,7 +170,9 @@ public final class HudLayout {
             rowH = Math.max(24, (available - 3) / 4);
             rowGap = 1;
         }
-        int rowPad = Math.round(rowSize * 0.6f);
+        // 포커스 표시(흰 세로 막대)가 글자 첫 자를 덮지 않도록 왼쪽 여백을 그만큼 둔다.
+        int focusGutter = clamp(Math.round(Math.min(w, h) * 0.030f), 12, 18);
+        int rowPad = Math.max(Math.round(rowSize * 0.6f), focusGutter);
         int labelWidth = Math.round(w * 0.24f);
         for (int i = 0; i < 4; i++) {
             int top = rowsTop + i * (rowH + rowGap);
@@ -190,6 +191,10 @@ public final class HudLayout {
                     ellipsize(value, rowSize, false, contentRight - rowPad - valueLeft, tm),
                     rowSize, false, HudItem.ALIGN_LEFT, false));
         }
+        // 부가기능은 1~4터치 줄보다 <b>아래</b>에 있으므로 포커스 순서에서도 맨 마지막이다.
+        // (예전에는 이 줄이 1~4터치보다 먼저라 스와이프 한 번에 '스마트링 작동'을 지나쳐
+        //  부가기능으로 튀었다 — 사용자 보고 "절전칸을 건너뛰고 스크롤되네".)
+        focusable(scene, ID_EXTRAS_BOX, ACTION_EXTRAS, contentLeft, extrasTop);
     }
 
     private static void addStatus(HudModel model, HudScene scene, TextMetrics tm,
@@ -243,8 +248,10 @@ public final class HudLayout {
         scene.items.add(HudItem.text(ID_MODE_PILL_TEXT, pillLeft + pillPad, pillTop, right - pillPad, pillBottom,
                 pillText, size, true, HudItem.ALIGN_CENTER, false));
         int labelRight = pillLeft - size;
-        scene.items.add(HudItem.text(ID_MODE_LABEL, left, y, labelRight, y + height,
-                ellipsize("스마트링 작동", size, true, labelRight - left, tm),
+        // 포커스 세로 막대가 '스' 자를 덮지 않도록 왼쪽을 띄운다.
+        int modeGutter = Math.max(Math.round(size * 0.8f), 16);
+        scene.items.add(HudItem.text(ID_MODE_LABEL, left + modeGutter, y, labelRight, y + height,
+                ellipsize("스마트링 작동", size, true, labelRight - left - modeGutter, tm),
                 size, true, HudItem.ALIGN_LEFT, false));
         focusable(scene, ID_MODE_BOX, ACTION_SWITCH, left, y);
     }
@@ -276,7 +283,8 @@ public final class HudLayout {
         int first = Math.max(0, Math.min(model.scrollTop, maxFirst));
         scene.firstIndex = first;
 
-        int rowPad = Math.round(rowSize * 0.6f);
+        int rowPad = Math.max(Math.round(rowSize * 0.6f),
+                clamp(Math.round(Math.min(w, h) * 0.030f), 12, 18));
         for (int i = 0; i < visible; i++) {
             int index = first + i;
             if (index >= total) {

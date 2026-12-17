@@ -13,8 +13,8 @@ package com.balni.r08ring.input;
  */
 public final class SwipeInput {
 
-    /** 이만큼 움직이면 스와이프로 본다(px). */
-    public static final float THRESHOLD_PX = 36f;
+    /** 이만큼 움직이면 스와이프로 본다(px). 미세한 손가락 떨림에 반응하지 않도록 넉넉히 둔다. */
+    public static final float THRESHOLD_PX = 56f;
 
     public static final int NONE = 0;
     /** 다음 항목으로. */

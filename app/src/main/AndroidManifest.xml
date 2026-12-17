@@ -35,6 +35,11 @@
             <action android:name="android.intent.action.MAIN" />
             <category android:name="android.intent.category.LAUNCHER" />
         </intent>
+        <!-- 반지 터치로 피클에게 말로 묻기: pickle://call 딥링크를 받을 앱이 있는지 확인한다. -->
+        <intent>
+            <action android:name="android.intent.action.VIEW" />
+            <data android:scheme="pickle" />
+        </intent>
     </queries>
 
     <application

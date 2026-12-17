@@ -156,6 +156,16 @@ public final class VerifyHud {
             if (name.startsWith("preview_glasses_r08")) {
                 draw(HudLayout.build(model, 480, 480, metrics), 480, 480,
                         new File(dir, "preview_main_480x480.png"));
+                // 커서가 '스마트링 작동(절전/상시)' 칸으로 내려온 모습(1.3 포커스 강조).
+                String before = model.focusAction;
+                model.focusAction = HudLayout.ACTION_SWITCH;
+                draw(HudLayout.build(model, w, h, metrics), w, h,
+                        new File(dir, "preview_main_switch_focus_480x640.png"));
+                // 커서가 1터치 줄에 있을 때도 같은 강조인지.
+                model.focusAction = HudLayout.PREFIX_ROW + "1";
+                draw(HudLayout.build(model, w, h, metrics), w, h,
+                        new File(dir, "preview_main_row_focus_480x640.png"));
+                model.focusAction = before;
             }
             if (name.startsWith("preview_accessibility")) {
                 draw(HudLayout.build(model, 480, 480, metrics), 480, 480,

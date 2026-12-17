@@ -142,4 +142,105 @@ public class FocusNavigatorTest {
         }
         assertTrue("한 바퀴 돌면 처음 항목으로", scene.focusIndexOf(focus) >= 0);
     }
+
+    /**
+     * 사용자 보고 "스마트링 작동(절전)칸을 건너뛰고 스크롤되네" 의 재발 방지 —
+     * 메인 화면에서 아래로 한 칸씩 내려가면 화면에 보이는 순서 그대로
+     * 연결 → 스마트링 작동 → 1터치 → 2터치 → 3터치 → 4터치 → 부가기능 을 한 칸도
+     * 건너뛰지 않고 모두 방문하고, 부가기능 다음은 다시 연결로 돌아온다.
+     */
+    @Test
+    public void mainScreenWalksEveryRowTopToBottomWithoutSkipping() {
+        HudModel model = new HudModel();
+        model.screen = HudModel.Screen.MAIN;
+        model.accessibilityPrompt = false;
+        model.focusAction = HudLayout.ACTION_CONNECT;
+        HudScene scene = HudLayout.build(model, 480, 640, metrics);
+
+        String[] expected = {
+                HudLayout.ACTION_CONNECT,
+                HudLayout.ACTION_SWITCH,
+                HudLayout.PREFIX_ROW + "1",
+                HudLayout.PREFIX_ROW + "2",
+                HudLayout.PREFIX_ROW + "3",
+                HudLayout.PREFIX_ROW + "4",
+                HudLayout.ACTION_EXTRAS,
+        };
+        assertEquals("포커스 가능한 칸 수", expected.length, scene.focusables.size());
+        for (int i = 0; i < expected.length; i++) {
+            assertEquals("포커스 순서", expected[i], scene.focusables.get(i).action);
+        }
+        assertEquals("부가기능은 맨 마지막 칸", expected.length - 1,
+                scene.focusIndexOf(HudLayout.ACTION_EXTRAS));
+
+        // 순서가 화면 위→아래 위치와 실제로 같은지(박스 y 좌표가 계속 내려가는지)도 본다.
+        int previousTop = Integer.MIN_VALUE;
+        StringBuilder walked = new StringBuilder();
+        String focus = HudLayout.ACTION_CONNECT;
+        for (int step = 0; step < expected.length; step++) {
+            assertEquals("아래로 " + step + "칸 이동한 위치", expected[step], focus);
+            HudItem box = scene.focusables.get(scene.focusIndexOf(focus));
+            assertTrue("포커스 순서가 화면 위치와 다름: " + focus + " top=" + box.top,
+                    box.top > previousTop);
+            previousTop = box.top;
+            walked.append(focus).append(step == expected.length - 1 ? "" : " → ");
+
+            FocusNavigator.Move move = FocusNavigator.next(scene, focus, true, 0);
+            assertEquals("메인 화면은 스크롤하지 않음", 0, move.scrollTop);
+            focus = move.focusAction;
+        }
+        assertEquals("부가기능에서 한 칸 더 내려가면 다시 연결", HudLayout.ACTION_CONNECT, focus);
+        assertEquals("연결 → 스마트링 작동 → 1~4터치 → 부가기능",
+                "connect → switch → row:1 → row:2 → row:3 → row:4 → extras", walked.toString());
+
+        // 위로 올라가는 것도 정확히 거꾸로 같은 순서다.
+        focus = HudLayout.ACTION_EXTRAS;
+        for (int step = expected.length - 1; step > 0; step--) {
+            FocusNavigator.Move up = FocusNavigator.next(scene, focus, false, 0);
+            assertEquals(expected[step - 1], up.focusAction);
+            focus = up.focusAction;
+        }
+    }
+
+    /** 접근성 켜기 버튼이 뜬 화면에서도 순서는 연결 → 접근성 → 스마트링 작동 → 1~4터치 → 부가기능. */
+    @Test
+    public void mainScreenWithAccessibilityPromptKeepsVisualOrder() {
+        HudModel model = new HudModel();
+        model.screen = HudModel.Screen.MAIN;
+        model.accessibilityPrompt = true;
+        model.focusAction = HudLayout.ACTION_CONNECT;
+        HudScene scene = HudLayout.build(model, 480, 640, metrics);
+
+        String[] expected = {
+                HudLayout.ACTION_CONNECT,
+                HudLayout.ACTION_ACCESSIBILITY,
+                HudLayout.ACTION_SWITCH,
+                HudLayout.PREFIX_ROW + "1",
+                HudLayout.PREFIX_ROW + "2",
+                HudLayout.PREFIX_ROW + "3",
+                HudLayout.PREFIX_ROW + "4",
+                HudLayout.ACTION_EXTRAS,
+        };
+        String focus = HudLayout.ACTION_CONNECT;
+        for (int step = 0; step < expected.length; step++) {
+            assertEquals("아래로 " + step + "칸 이동한 위치", expected[step], focus);
+            focus = FocusNavigator.next(scene, focus, true, 0).focusAction;
+        }
+        assertEquals(HudLayout.ACTION_CONNECT, focus);
+    }
+
+    /** 스마트링 작동 칸에 커서가 오면 그 칸이 포커스로 그려지는지(보이는 강조). */
+    @Test
+    public void switchRowIsMarkedFocusedWhenCursorIsThere() {
+        HudModel model = new HudModel();
+        model.screen = HudModel.Screen.MAIN;
+        model.focusAction = HudLayout.ACTION_SWITCH;
+        HudScene scene = HudLayout.build(model, 480, 640, metrics);
+
+        HudItem mode = scene.find(HudLayout.ID_MODE_BOX);
+        assertNotNull(mode);
+        assertTrue("스마트링 작동 칸이 포커스로 그려져야 함", mode.focused);
+        HudItem connect = scene.find(HudLayout.ID_CONNECT_BOX);
+        assertFalse("연결 버튼은 포커스가 빠져야 함", connect.focused);
+    }
 }

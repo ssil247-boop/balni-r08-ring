@@ -12,6 +12,19 @@ import com.balni.r08ring.core.RingAction;
 /** 반지 입력이 실제로 하는 일. 화면(Activity)과 접근성 서비스가 함께 쓴다. */
 public final class RingActions {
 
+    /**
+     * '하이 로키드'로 열어 볼 앱 패키지. 안경·폰 어느 쪽에 깔려 있어도 첫 번째로 잡힌다.
+     * (글로벌 Hi Rokid = com.rokid.sprite.global.aiapp, 중국판 Rokid AI = com.rokid.sprite.aiapp)
+     */
+    private static final String[] HI_ROKID_PACKAGES = {
+            "com.rokid.sprite.global.aiapp",
+            "com.rokid.sprite.aiapp",
+            "com.rokid.hirokid",
+    };
+
+    /** 피클 앱의 음성 질문(통화) 딥링크. */
+    private static final String PICKLE_CALL_URL = "pickle://call";
+
     private RingActions() {
     }
 
@@ -49,6 +62,12 @@ public final class RingActions {
                 if (!assistant.openAi()) {
                     message(context, "프롬프트를 열지 못했습니다");
                 }
+                break;
+            case HI_ROKID:
+                openHiRokid(context, assistant);
+                break;
+            case PICKLE_AI:
+                openPickleVoice(context);
                 break;
             case AI_PIN:
                 if (service != null) {
@@ -90,6 +109,12 @@ public final class RingActions {
         switch (action) {
             case PROMPT:
                 run(context, RingAction.PROMPT, null);
+                break;
+            case HI_ROKID:
+                run(context, RingAction.HI_ROKID, null);
+                break;
+            case PICKLE_AI:
+                run(context, RingAction.PICKLE_AI, null);
                 break;
             case PHOTO:
                 run(context, RingAction.PHOTO, null);
@@ -145,6 +170,101 @@ public final class RingActions {
         } catch (android.provider.Settings.SettingNotFoundException exception) {
             message(context, "밝기를 읽지 못했습니다");
         }
+    }
+
+    /**
+     * '하이 로키드'를 연다. 세 갈래를 차례로 시도한다.
+     *
+     * <ol>
+     *   <li>안경 어시스턴트 서비스(`com.rokid.os.sprite.assistserver`)에 Hi Rokid 씬을 요청 —
+     *       씬 브로드캐스트를 받는 펌웨어(1.28 미만·userdebug)면 이것으로 끝난다.</li>
+     *   <li>안경/폰에 Hi Rokid 앱(`com.rokid.sprite.global.aiapp` 등)이 깔려 있으면 그 앱을 연다.</li>
+     *   <li>그래도 안 되면 Rokid AI 화면(`ai_assist`)을 여는 기존 경로로 넘어간다.</li>
+     * </ol>
+     */
+    private static void openHiRokid(Context context, NativeAssistant assistant) {
+        if (assistant.openHiRokid()) {
+            message(context, "하이 로키드");
+            return;
+        }
+        for (String packageName : HI_ROKID_PACKAGES) {
+            if (launchQuietly(context, packageName)) {
+                message(context, "하이 로키드");
+                return;
+            }
+        }
+        if (assistant.openAi()) {
+            message(context, "하이 로키드 (Rokid AI 화면)");
+            return;
+        }
+        message(context, "하이로키드를 열지 못했습니다 — 안경 펌웨어를 확인해 주세요");
+    }
+
+    /** 설치돼 있을 때만 앱을 연다(없으면 메시지 없이 false). */
+    private static boolean launchQuietly(Context context, String packageName) {
+        android.content.Intent intent = context.getPackageManager().getLaunchIntentForPackage(packageName);
+        if (intent == null) {
+            return false;
+        }
+        intent.addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK);
+        try {
+            context.startActivity(intent);
+            return true;
+        } catch (RuntimeException exception) {
+            return false;
+        }
+    }
+
+    /**
+     * 반지 터치로 <b>피클에게 말로 묻기</b> — 하이 로키드 AI 대신 피클을 부른다.
+     *
+     * <ol>
+     *   <li>피클 앱의 통화(음성 질문) 딥링크 {@code pickle://call} 을 연다.</li>
+     *   <li>딥링크를 받는 앱이 없으면, 설치된 패키지 이름에 {@code pickle} 이 들어간 앱의
+     *       런처 화면을 연다(`com.pickle…` · `ai.pickle…` 등).</li>
+     *   <li>둘 다 없으면 "안경에 피클 앱이 없습니다 (폰 피클 연동 필요)" 라고 알린다.</li>
+     * </ol>
+     */
+    private static void openPickleVoice(Context context) {
+        android.content.Intent view = new android.content.Intent(android.content.Intent.ACTION_VIEW,
+                android.net.Uri.parse(PICKLE_CALL_URL));
+        view.addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK);
+        if (view.resolveActivity(context.getPackageManager()) != null) {
+            try {
+                context.startActivity(view);
+                message(context, "피클에게 말로 묻기");
+                return;
+            } catch (RuntimeException ignored) {
+                // 아래 단계로 넘어간다.
+            }
+        }
+        String picklePackage = findPicklePackage(context);
+        if (picklePackage != null && launchQuietly(context, picklePackage)) {
+            message(context, "피클 열기");
+            return;
+        }
+        message(context, "안경에 피클 앱이 없습니다 (폰 피클 연동 필요)");
+    }
+
+    /** 설치된 앱 중 이름에 {@code pickle} 이 들어간(런처가 있는) 패키지를 찾는다. */
+    private static String findPicklePackage(Context context) {
+        android.content.pm.PackageManager manager = context.getPackageManager();
+        java.util.List<android.content.pm.ApplicationInfo> apps;
+        try {
+            apps = manager.getInstalledApplications(0);
+        } catch (RuntimeException exception) {
+            return null;
+        }
+        for (android.content.pm.ApplicationInfo info : apps) {
+            String name = info.packageName == null ? "" : info.packageName.toLowerCase(java.util.Locale.ROOT);
+            if (!name.contains("pickle")) {
+                continue;
+            }
+            if (manager.getLaunchIntentForPackage(info.packageName) != null) {
+                return info.packageName;
+            }
+        }
+        return null;
     }
 
     private static void launch(Context context, String packageName) {

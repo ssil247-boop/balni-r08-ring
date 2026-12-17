@@ -116,6 +116,42 @@ public final class NativeAssistant {
         return sendScene("ai_assist");
     }
 
+    /**
+     * 안경 기본 어시스턴트 '하이 로키드'(Hi Rokid)를 연다.
+     *
+     * <p>펌웨어 1.28 은 씬 브로드캐스트 수신자를 userdebug 빌드에서만 등록해서, 출시용 안경에서는
+     * 브로드캐스트를 보내도 받는 곳이 없다. 그래서 먼저 <b>받는 곳이 있는지</b>를 확인하고,
+     * 없으면 어시스턴트 서비스의 씬 열기 커맨드(transaction 3)로 같은 씬을 요청한다.
+     * 둘 다 안 되면 false — 부르는 쪽이 앱 실행으로 넘어간다.</p>
+     */
+    public boolean openHiRokid() {
+        if (hasSceneReceiver() && sendScene("hi_rokid")) {
+            return true;
+        }
+        if (server != null) {
+            try {
+                JSONObject data = new JSONObject().put("sceneKey", "hi_rokid").put("useTips", true);
+                transact(3, new JSONObject().put("type", "cmd_open_scene_with_ignore_tips")
+                        .put("data", data).toString());
+                return true;
+            } catch (RemoteException | JSONException | RuntimeException exception) {
+                Log.w(TAG, "하이 로키드 씬 요청 실패", exception);
+            }
+        }
+        return false;
+    }
+
+    /** 씬 브로드캐스트를 받아 주는 앱이 이 기기에 있는지. */
+    private boolean hasSceneReceiver() {
+        try {
+            Intent intent = new Intent(SCENE_ACTION);
+            intent.setPackage(PACKAGE);
+            return !context.getPackageManager().queryBroadcastReceivers(intent, 0).isEmpty();
+        } catch (RuntimeException exception) {
+            return false;
+        }
+    }
+
     /** @param audio true 면 녹음, false 면 영상 */
     public boolean toggleRecording(boolean audio) {
         if (server == null) {

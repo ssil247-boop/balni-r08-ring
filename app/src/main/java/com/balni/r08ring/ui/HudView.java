@@ -225,7 +225,7 @@ public final class HudView extends View {
 
     /**
      * 안경 다리 터치패드는 화면 위 터치와 같은 {@code ACTION_DOWN → MOVE → UP} 으로 들어온다.
-     * 임계치(36px)를 넘게 밀면 스와이프(커서 이동), 움직이지 않고 떼면 탭(항목 실행)이다.
+     * 임계치(56px)를 넘게 밀면 스와이프(커서 이동), 움직이지 않고 떼면 탭(항목 실행)이다.
      */
     @Override
     public boolean onTouchEvent(MotionEvent event) {

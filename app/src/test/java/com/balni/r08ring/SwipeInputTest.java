@@ -24,12 +24,24 @@ public class SwipeInputTest {
         SwipeInput input = new SwipeInput();
         input.down(200f, 300f);
         assertEquals(SwipeInput.NONE, input.move(200f, 290f));
-        assertEquals(SwipeInput.FORWARD, input.move(200f, 250f));
+        assertEquals(SwipeInput.FORWARD, input.move(200f, 300f - SwipeInput.THRESHOLD_PX));
         assertTrue(input.swiped());
         // 한 번의 드래그는 한 칸만 움직인다.
         assertEquals(SwipeInput.NONE, input.move(200f, 100f));
         assertEquals(SwipeInput.NONE, input.up(200f, 60f));
         assertFalse(input.swiped());
+    }
+
+    /** 사용자 보고 "스크롤이 예민해 두 칸씩 건너뛰어" — 작은 흔들림은 스와이프가 아니다. */
+    @Test
+    public void smallWobbleDoesNotCountAsSwipe() {
+        SwipeInput input = new SwipeInput();
+        input.down(200f, 300f);
+        // 40px 정도의 떨림은 탭/무시로 남는다(예전 36px 기준에서는 스와이프로 넘어갔다).
+        assertEquals(SwipeInput.NONE, input.move(200f, 260f));
+        assertEquals(SwipeInput.TAP, input.up(200f, 262f));
+        assertFalse(input.swiped());
+        assertTrue(SwipeInput.THRESHOLD_PX == 56f);
     }
 
     @Test

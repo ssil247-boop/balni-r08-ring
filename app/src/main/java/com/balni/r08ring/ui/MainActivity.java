@@ -33,6 +33,7 @@ import com.balni.r08ring.core.RingAction;
 import com.balni.r08ring.core.RingSettings;
 import com.balni.r08ring.core.TextMetrics;
 import com.balni.r08ring.input.KeyMap;
+import com.balni.r08ring.input.MoveGate;
 import com.balni.r08ring.service.RingA11yService;
 import com.balni.r08ring.service.RingActions;
 import com.balni.r08ring.service.RingKeepAliveService;
@@ -52,6 +53,12 @@ public final class MainActivity extends Activity implements HudView.Listener, Ri
     private static final int GUIDE_HIDE_SCREEN = 1;
 
     private final Handler handler = new Handler(Looper.getMainLooper());
+    /**
+     * 한 번의 쓸기가 두 갈래(키 + 터치 + 스크롤 축)로 들어와 커서가 두 칸 가는 것을 막는다.
+     * 260ms 안에 들어온 두 번째 이동은 버린다(안경 터치패드는 한 번 쓸어도 스크롤 이벤트를
+     * 여러 개 보내기 때문에 간격을 넉넉히 둔다).
+     */
+    private final MoveGate moveGate = new MoveGate();
     private final List<String> appPackages = new ArrayList<>();
     private final List<String> appLabels = new ArrayList<>();
 
@@ -313,6 +320,7 @@ public final class MainActivity extends Activity implements HudView.Listener, Ri
         screen = next;
         scrollTop = 0;
         focusAction = HudLayout.PREFIX_LIST + 0;
+        moveGate.reset();
         render();
     }
 
@@ -640,6 +648,10 @@ public final class MainActivity extends Activity implements HudView.Listener, Ri
         if (scene == null || scene.focusables.isEmpty()) {
             return;
         }
+        // 같은 쓸기가 키·터치·스크롤 축으로 겹쳐 들어오면 여기서 한 번만 통과시킨다.
+        if (!moveGate.allow(SystemClock.uptimeMillis())) {
+            return;
+        }
         FocusNavigator.Move move = FocusNavigator.next(scene, focusAction, forward, scrollTop);
         focusAction = move.focusAction;
         scrollTop = move.scrollTop;
@@ -660,6 +672,7 @@ public final class MainActivity extends Activity implements HudView.Listener, Ri
         if (screen != HudModel.Screen.MAIN) {
             screen = HudModel.Screen.MAIN;
             focusAction = HudLayout.ACTION_CONNECT;
+            moveGate.reset();
             render();
             return;
         }
