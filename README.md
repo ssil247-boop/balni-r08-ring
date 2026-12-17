@@ -60,7 +60,7 @@ javac -encoding UTF-8 -d build/hud/classes $(find app/src/main/java/com/balni/r0
 java -Djava.awt.headless=true -cp build/hud/classes VerifyHud docs
 ```
 
-480×640·480×480 × 16개 화면 조합(접근성 버튼·오류 사유 화면 포함)에서 **글자 겹침 0건 / 화면 밖 0건**을 확인하고 미리보기 PNG 를 만듭니다.
+480×640·480×480 × 15개 화면(총 30조합, 접근성 버튼·오류 사유 화면 포함)에서 **글자 겹침 0건 / 화면 밖 0건**을 확인하고 미리보기 PNG 를 만듭니다.
 결과는 `docs/hud-report.txt`.
 
 ## 화면
