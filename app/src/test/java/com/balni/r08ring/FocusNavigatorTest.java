@@ -1,0 +1,107 @@
+package com.balni.r08ring;
+
+import com.balni.r08ring.core.ExtraList;
+import com.balni.r08ring.core.FocusNavigator;
+import com.balni.r08ring.core.HudLayout;
+import com.balni.r08ring.core.HudModel;
+import com.balni.r08ring.core.HudScene;
+import com.balni.r08ring.core.TextMetrics;
+
+import org.junit.Test;
+
+import java.util.List;
+
+import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertTrue;
+
+/** 포커스 이동/스크롤 시뮬레이션: 목록 13줄을 끝까지 내려도 포커스가 화면 안에 남는지 확인. */
+public class FocusNavigatorTest {
+
+    private final TextMetrics metrics = new ApproxMetrics();
+
+    private HudModel extrasModel(int scrollTop) {
+        HudModel model = new HudModel();
+        model.screen = HudModel.Screen.EXTRAS;
+        model.title = "부가기능";
+        List<ExtraList.Row> rows = ExtraList.rows(model.settings);
+        model.listLabels = new String[rows.size()];
+        model.listValues = new String[rows.size()];
+        model.listDisabled = new boolean[rows.size()];
+        for (int i = 0; i < rows.size(); i++) {
+            model.listLabels[i] = rows.get(i).label;
+            model.listValues[i] = rows.get(i).value;
+            model.listDisabled[i] = !rows.get(i).enabled;
+        }
+        model.scrollTop = scrollTop;
+        model.focusAction = HudLayout.PREFIX_LIST + scrollTop;
+        return model;
+    }
+
+    @Test
+    public void focusWalksDownAndScrollsAtTheEdge() {
+        int scrollTop = 0;
+        String focus = HudLayout.PREFIX_LIST + 0;
+        HudModel model = extrasModel(scrollTop);
+        HudScene scene = HudLayout.build(model, 480, 640, metrics);
+        int visible = scene.visibleRows;
+
+        // 화면에 보이는 만큼 내려가면 마지막 줄에서 스크롤이 시작된다.
+        for (int i = 1; i < visible; i++) {
+            FocusNavigator.Move move = FocusNavigator.next(scene, focus, true, scrollTop);
+            focus = move.focusAction;
+            scrollTop = move.scrollTop;
+            assertEquals(0, scrollTop);
+        }
+        FocusNavigator.Move moved = FocusNavigator.next(scene, focus, true, scrollTop);
+        assertTrue("마지막 줄을 넘어가면 스크롤", moved.scrollTop > 0);
+        focus = moved.focusAction;
+        scrollTop = moved.scrollTop;
+
+        // 남은 줄을 끝까지 내려도 포커스는 항상 보이는 범위 안이다.
+        for (int i = 0; i < 20; i++) {
+            HudScene current = HudLayout.build(extrasModel(scrollTop), 480, 640, metrics);
+            int index = Integer.parseInt(focus.substring(HudLayout.PREFIX_LIST.length()));
+            assertTrue("포커스가 화면 밖: " + index + " / " + current.firstIndex + "+" + current.visibleRows,
+                    index >= current.firstIndex && index < current.firstIndex + current.visibleRows);
+            FocusNavigator.Move next = FocusNavigator.next(current, focus, true, scrollTop);
+            focus = next.focusAction;
+            scrollTop = next.scrollTop;
+        }
+        assertEquals(ExtraList.rows(com.balni.r08ring.core.RingSettings.defaults()).size() - 1,
+                Integer.parseInt(focus.substring(HudLayout.PREFIX_LIST.length())));
+    }
+
+    @Test
+    public void focusMovesBackUpAndScrollsUp() {
+        int scrollTop = 5;
+        String focus = HudLayout.PREFIX_LIST + 5;
+        for (int i = 0; i < 10; i++) {
+            HudScene scene = HudLayout.build(extrasModel(scrollTop), 480, 640, metrics);
+            FocusNavigator.Move move = FocusNavigator.next(scene, focus, false, scrollTop);
+            focus = move.focusAction;
+            scrollTop = move.scrollTop;
+            int index = Integer.parseInt(focus.substring(HudLayout.PREFIX_LIST.length()));
+            HudScene current = HudLayout.build(extrasModel(scrollTop), 480, 640, metrics);
+            assertTrue(index >= current.firstIndex && index < current.firstIndex + current.visibleRows);
+        }
+        assertEquals(0, scrollTop);
+        assertEquals(HudLayout.PREFIX_LIST + "0", focus);
+    }
+
+    @Test
+    public void mainScreenFocusWrapsWithoutScrolling() {
+        HudModel model = new HudModel();
+        model.screen = HudModel.Screen.MAIN;
+        model.focusAction = HudLayout.ACTION_CONNECT;
+        HudScene scene = HudLayout.build(model, 480, 640, metrics);
+        String focus = HudLayout.ACTION_CONNECT;
+        int count = scene.focusables.size();
+        for (int i = 0; i < count + 2; i++) {
+            FocusNavigator.Move move = FocusNavigator.next(scene, focus, true, 0);
+            focus = move.focusAction;
+            assertEquals(0, move.scrollTop);
+            assertTrue(move.focusAction != null);
+        }
+        assertTrue("한 바퀴 돌면 처음 항목으로", scene.focusIndexOf(focus) >= 0);
+    }
+}

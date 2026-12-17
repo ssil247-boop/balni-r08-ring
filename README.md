@@ -1,0 +1,75 @@
+# Balni 스마트링 (R08)
+
+로키드 AI 글래스(480×640, Android 12 / YodaOS-Sprite)에서 **R08 스마트링**으로 안경을 조작하는
+아주 단순한 한국어 앱입니다. 화면은 한 장, 버튼은 크게, 글자는 적게.
+
+- 패키지: `com.balni.r08ring`
+- 릴리스: [apk-latest](https://github.com/ssil247-boop/balni-r08-ring/releases/tag/apk-latest)
+- 안내서: [USER_GUIDE.md](USER_GUIDE.md)
+
+## 무엇을 하나
+
+| 구역 | 내용 |
+| --- | --- |
+| 상태줄 | 연결됨/연결 안 됨, 반지 배터리 %, 모드(안정·빠른), 절전 표시 |
+| 연결 버튼 | 누르면 BLE 스캔 → 반지 자동 탐색 → 본딩 → `appType 1`(안정 모드) 설정 → 배터리 조회까지 자동 |
+| 스마트링 작동 | **상시 / 절전** 스위치. 절전이면 반지 입력을 모두 무시하고 반지에도 터치 중지 패킷을 보낸다 |
+| 1~4터치 | 각 터치에 9가지 동작 중 하나를 배정(선택·뒤로·사진·동영상·녹음·프롬프트·대화 고정·앱 실행·사용 안 함) |
+| 스와이프 | 위/아래 = 이전/다음 항목 이동, 긴 목록에서는 스크롤 |
+| 부가기능 | 반응 모드, 콤보 제스처, 길게 누르기, 화면 깨우기 보호, 미디어 키 가드, 배터리 표시, 화면 가리기, 건강 측정 |
+
+## 부가기능 화면 13줄
+
+1. 반응 모드 — 안정(1칸씩) / 빠른(연속 스와이프 시 2칸)
+2. 콤보 제스처 — 켜기/끄기 (끄면 1~4터치가 가장 빠르게 반응)
+3. 1탭+위 — 볼륨 ↑ / 밝기 ↑ / 사용 안 함
+4. 1탭+아래 — 볼륨 ↓ / 밝기 ↓ / 사용 안 함
+5. 길게 누르기 — 켜기/끄기
+6. 길게 누르면 — 프롬프트 / 화면 가리기 / 사진 / 사용 안 함
+7. 화면 깨우기 보호 — 화면이 꺼져 있을 때 첫 입력은 화면만 켠다
+8. 미디어 키 충돌 방지 — 음악·영상 재생 중에도 반지 입력이 곡 넘김으로 새지 않는다
+9. 반지 배터리 표시 — 상태줄에 % 표시
+10. 화면 가리기 — 방해금지로 알림을 한 번에 끄고 다시 켠다
+11~13. 심박수 / 산소포화도 / 체온 재기 — 누를 때만 측정
+
+## 빌드
+
+```bash
+export JAVA_HOME=/path/to/jdk17
+export ANDROID_HOME=/path/to/android-sdk      # compileSdk 36
+export BALNI_KEYSTORE=$HOME/.android/debug.keystore
+./gradlew :app:assembleRelease :app:testDebugUnitTest
+```
+
+서명 키는 `BALNI_KEYSTORE`(없으면 표준 debug 키)를 사용합니다. 개인용 빌드라 release 도 debug 키로 서명합니다.
+
+## 테스트
+
+```bash
+./gradlew :app:testDebugUnitTest
+```
+
+- 51개 단위 테스트: 패킷/체크섬/배터리/건강 파싱, 1~4탭 판별(창·바운스), 절전 모드 입력 차단,
+  콤보/홀드 라우팅, 설정 저장·복원, 부가기능 토글, 가드 정책, 포커스·스크롤, 끝단 시뮬레이션
+- HUD 검사(실제 한글 폰트): `tools/hud/VerifyHud.java`
+
+```bash
+javac -encoding UTF-8 -d build/hud/classes $(find app/src/main/java/com/balni/r08ring/core -name '*.java') tools/hud/VerifyHud.java
+java -Djava.awt.headless=true -cp build/hud/classes VerifyHud docs
+```
+
+480×640·480×480 × 18개 화면 조합에서 **글자 겹침 0건 / 화면 밖 0건**을 확인하고 미리보기 PNG 를 만듭니다.
+결과는 `docs/hud-report.txt`.
+
+## 화면
+
+| 메인 | 절전 | 부가기능 |
+| --- | --- | --- |
+| ![메인](docs/preview_glasses_r08.png) | ![절전](docs/preview_main_sleep_480x640.png) | ![부가기능](docs/preview_extras_480x640.png) |
+
+## 라이선스
+
+Apache License 2.0. 자세한 출처 표기는 [NOTICE](NOTICE) 를 보세요.
+R08 BLE 패킷/건강 프레임/어시스턴트 바인더는
+[Anezium/R08-Access-Bridge](https://github.com/Anezium/R08-Access-Bridge)(Apache-2.0)에서
+검증된 값을 사용했습니다.

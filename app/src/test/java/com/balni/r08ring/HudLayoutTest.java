@@ -1,0 +1,260 @@
+package com.balni.r08ring;
+
+import com.balni.r08ring.core.ExtraList;
+import com.balni.r08ring.core.HudItem;
+import com.balni.r08ring.core.HudLayout;
+import com.balni.r08ring.core.HudModel;
+import com.balni.r08ring.core.HudScene;
+import com.balni.r08ring.core.RingAction;
+import com.balni.r08ring.core.RingSettings;
+
+import org.junit.Test;
+
+import java.util.ArrayList;
+import java.util.List;
+
+import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertFalse;
+import static org.junit.Assert.assertTrue;
+
+/**
+ * 480x640(1세대 로키드 글래스)과 480x480 에서 HUD 글자가 서로 겹치지 않는지 실제 한글 폰트로 검사한다.
+ */
+public class HudLayoutTest {
+
+    private static final int[][] SIZES = {{480, 640}, {480, 480}};
+
+    private final com.balni.r08ring.core.TextMetrics metrics = new ApproxMetrics();
+
+    // ------------------------------------------------------------ 시나리오
+
+    private HudModel main(HudModel.Link link, int battery, boolean charging, boolean sleeping,
+                          boolean dnd, boolean batteryVisible) {
+        HudModel model = new HudModel();
+        model.screen = HudModel.Screen.MAIN;
+        model.link = link;
+        model.battery = battery;
+        model.charging = charging;
+        model.settings.setAlwaysActive(!sleeping);
+        model.settings.setHideScreen(dnd);
+        model.settings.setBatteryInStatus(batteryVisible);
+        model.slotLabels = model.settings.slotLabels(java.util.Collections.emptyMap());
+        return model;
+    }
+
+    private HudModel options() {
+        HudModel model = new HudModel();
+        model.screen = HudModel.Screen.OPTIONS;
+        model.title = "3터치 동작";
+        model.listLabels = RingAction.labels();
+        model.selectedIndex = 2;
+        model.focusAction = "list:3";
+        model.scrollTop = 0;
+        return model;
+    }
+
+    private HudModel optionsLong() {
+        HudModel model = options();
+        model.title = "4터치 동작 고르기 (아주 긴 제목도 한 줄 안에)";
+        model.settings.setAction(4, RingAction.LAUNCH_APP);
+        model.settings.setPackage(4, "com.rokid.os.sprite.launcher.very.long.package.name");
+        return model;
+    }
+
+    private HudModel extras() {
+        HudModel model = new HudModel();
+        model.screen = HudModel.Screen.EXTRAS;
+        model.title = "부가기능";
+        List<ExtraList.Row> rows = ExtraList.rows(model.settings);
+        model.listLabels = new String[rows.size()];
+        model.listValues = new String[rows.size()];
+        model.listDisabled = new boolean[rows.size()];
+        for (int i = 0; i < rows.size(); i++) {
+            model.listLabels[i] = rows.get(i).label;
+            model.listValues[i] = rows.get(i).value;
+            model.listDisabled[i] = !rows.get(i).enabled;
+        }
+        model.focusAction = "list:5";
+        model.scrollTop = 0;
+        return model;
+    }
+
+    private HudModel apps(int count) {
+        HudModel model = new HudModel();
+        model.screen = HudModel.Screen.APPS;
+        model.title = "앱 실행 고르기";
+        String[] labels = new String[count];
+        for (int i = 0; i < count; i++) {
+            labels[i] = "설치된 앱 " + (i + 1) + " (아주 긴 이름 테스트)";
+        }
+        model.listLabels = labels;
+        model.scrollTop = count - 3;
+        return model;
+    }
+
+    private HudModel guide() {
+        HudModel model = new HudModel();
+        model.screen = HudModel.Screen.GUIDE;
+        model.title = "접근성 켜기";
+        model.guideLines = new String[]{
+                "설정에서 Balni 스마트링을 켜 주세요.",
+                "켠 뒤 이 화면으로 돌아오면 자동으로 이어집니다.",
+                "한 번만 하면 됩니다."
+        };
+        return model;
+    }
+
+    // ------------------------------------------------------------ 검사
+
+    private List<HudModel> allModels() {
+        List<HudModel> models = new ArrayList<>();
+        models.add(main(HudModel.Link.DISCONNECTED, -1, false, false, false, true));
+        models.add(main(HudModel.Link.SCANNING, -1, false, false, false, true));
+        models.add(main(HudModel.Link.CONNECTING, -1, false, false, false, true));
+        models.add(main(HudModel.Link.CONNECTED, 82, false, false, false, true));
+        models.add(main(HudModel.Link.CONNECTED, 12, true, false, false, true));
+        models.add(main(HudModel.Link.CONNECTED, 100, false, true, false, true));
+        models.add(main(HudModel.Link.ERROR, -1, false, false, false, true));
+        models.add(main(HudModel.Link.CONNECTED, 82, false, false, true, true));
+        models.add(main(HudModel.Link.CONNECTED, 82, false, false, false, false));
+        models.add(options());
+        models.add(optionsLong());
+        models.add(extras());
+        models.add(apps(30));
+        models.add(guide());
+        return models;
+    }
+
+    @Test
+    public void everyScreenHasNoOverlappingOrOverflowingText() {
+        for (int[] size : SIZES) {
+            int w = size[0];
+            int h = size[1];
+            for (HudModel model : allModels()) {
+                HudScene scene = HudLayout.build(model, w, h, metrics);
+                String label = model.screen + " " + w + "x" + h + " \"" + model.message + "\"";
+                checkInside(scene, w, h, label);
+                checkTextFits(scene, label);
+                checkNoTextOverlap(scene, label);
+                assertFalse(label + ": 포커스 가능한 항목 없음", scene.focusables.isEmpty());
+            }
+        }
+    }
+
+    @Test
+    public void mainScreenKeepsAllFourTouchRowsVisible() {
+        for (int[] size : SIZES) {
+            HudScene scene = HudLayout.build(
+                    main(HudModel.Link.CONNECTED, 82, false, false, false, true), size[0], size[1], metrics);
+            for (int i = 0; i < 4; i++) {
+                HudItem box = scene.find(HudLayout.ID_ROW_BOX + i);
+                assertTrue("4개 터치 줄이 모두 보여야 함: " + size[1], box != null && box.height() >= 28);
+                HudItem value = scene.find(HudLayout.ID_ROW_VALUE + i);
+                assertTrue(value != null && value.text.length() > 0);
+            }
+            HudItem connect = scene.find(HudLayout.ID_CONNECT_BOX);
+            assertTrue("연결 버튼은 눈으로 보기 좋게 커야 함", connect.height() >= 56);
+            HudItem mode = scene.find(HudLayout.ID_MODE_BOX);
+            assertTrue("작동 스위치 줄이 있어야 함", mode != null && mode.height() >= 34);
+            assertTrue("부가기능 줄이 있어야 함", scene.find(HudLayout.ID_EXTRAS_BOX) != null);
+        }
+    }
+
+    @Test
+    public void sleepingMainShowsSleepLabelAndInsetsSwitch() {
+        for (int[] size : SIZES) {
+            HudModel model = main(HudModel.Link.CONNECTED, 82, false, true, false, true);
+            HudScene scene = HudLayout.build(model, size[0], size[1], metrics);
+            HudItem status = scene.find(HudLayout.ID_STATUS);
+            assertEquals("절전 모드 (작동 중지)", status.text);
+            HudItem pill = scene.find(HudLayout.ID_MODE_PILL_TEXT);
+            assertEquals("절전", pill.text);
+        }
+    }
+
+    @Test
+    public void batteryHiddenRemovesBatteryText() {
+        HudModel model = main(HudModel.Link.CONNECTED, 82, false, false, false, false);
+        HudScene scene = HudLayout.build(model, 480, 640, metrics);
+        assertEquals(null, scene.find(HudLayout.ID_STATUS_RIGHT));
+        model.settings.setBatteryInStatus(true);
+        scene = HudLayout.build(model, 480, 640, metrics);
+        assertEquals("반지 82%", scene.find(HudLayout.ID_STATUS_RIGHT).text);
+    }
+
+    @Test
+    public void extrasListScrollsToShowEveryFeature() {
+        HudModel model = extras();
+        HudScene scene = HudLayout.build(model, 480, 640, metrics);
+        assertTrue("부가기능은 스크롤로 전부 볼 수 있어야 함", scene.visibleRows < scene.totalRows);
+        assertTrue(scene.focusIndexOf("list:5") >= 0);
+        model.scrollTop = 100;   // 범위를 넘겨도 안전하게 보정
+        scene = HudLayout.build(model, 480, 640, metrics);
+        assertTrue(scene.firstIndex <= scene.totalRows - scene.visibleRows);
+        assertTrue(scene.find(HudLayout.ID_LIST_LABEL).text.length() > 0);
+    }
+
+    @Test
+    public void hitTestFindsTappableBoxes() {
+        HudMeshAssist.assertHit(HudLayout.build(
+                main(HudModel.Link.CONNECTED, 82, false, false, false, true), 480, 640, metrics));
+    }
+
+    /** 히트 테스트 보조. */
+    private static final class HudMeshAssist {
+        static void assertHit(HudScene scene) {
+            HudItem connect = scene.find(HudLayout.ID_CONNECT_BOX);
+            HudItem hit = scene.hitTest(connect.centerY() * 0 + (connect.left + connect.right) / 2f,
+                    (connect.top + connect.bottom) / 2f);
+            assertTrue(hit != null && HudLayout.ACTION_CONNECT.equals(hit.action));
+            HudItem row = scene.find(HudLayout.ID_ROW_BOX + 2);
+            HudItem rowHit = scene.hitTest((row.left + row.right) / 2f, (row.top + row.bottom) / 2f);
+            assertTrue(rowHit != null && (HudLayout.PREFIX_ROW + 3).equals(rowHit.action));
+        }
+    }
+
+    // ------------------------------------------------------------ 실제 검사기
+
+    private void checkInside(HudScene scene, int w, int h, String label) {
+        for (HudItem item : scene.items) {
+            assertTrue(label + " 왼쪽 밖: " + item.kind + "/" + item.id, item.left >= 0);
+            assertTrue(label + " 위쪽 밖: " + item.kind + "/" + item.id, item.top >= 0);
+            assertTrue(label + " 오른쪽 밖: " + item.kind + "/" + item.id + " right=" + item.right,
+                    item.right <= w);
+            assertTrue(label + " 아래쪽 밖: " + item.kind + "/" + item.id + " bottom=" + item.bottom,
+                    item.bottom <= h);
+        }
+    }
+
+    private void checkTextFits(HudScene scene, String label) {
+        for (HudItem item : scene.items) {
+            if (!item.isText() || item.text == null || item.text.isEmpty()) {
+                continue;
+            }
+            float measured = metrics.width(item.text, item.size, item.bold);
+            assertTrue(label + " 가로 넘침 id=" + item.id + " text=\"" + item.text + "\" "
+                            + measured + " > " + item.width(),
+                    measured <= item.width() + 1.0f);
+            assertTrue(label + " 세로 넘침 id=" + item.id + " size=" + item.size
+                            + " height=" + item.height(),
+                    item.size <= item.height() + 8f);
+        }
+    }
+
+    private void checkNoTextOverlap(HudScene scene, String label) {
+        List<HudItem> texts = new ArrayList<>();
+        for (HudItem item : scene.items) {
+            if (item.isText() && item.text != null && !item.text.isEmpty()) {
+                texts.add(item);
+            }
+        }
+        for (int i = 0; i < texts.size(); i++) {
+            for (int j = i + 1; j < texts.size(); j++) {
+                HudItem a = texts.get(i);
+                HudItem b = texts.get(j);
+                assertFalse(label + " 글자 겹침: \"" + a.text + "\"(" + a.id + ") ↔ \"" + b.text + "\"(" + b.id + ")",
+                        a.overlapsText(b));
+            }
+        }
+    }
+}

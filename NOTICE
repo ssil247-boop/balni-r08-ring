@@ -1,0 +1,24 @@
+Balni 스마트링 (balni-r08-ring)
+Copyright 2026 성실 (@seongsil5)
+
+이 제품은 Anezium 이 만든 아래 오픈소스 소프트웨어를 포함합니다.
+
+  R08 Access Bridge
+  Copyright 2026 Anezium
+  https://github.com/Anezium/R08-Access-Bridge
+  Apache License, Version 2.0
+
+포함해 사용한 부분
+  - R08 반지 BLE 제어 패킷 구조 (터치 제어 0x3B, appType 1 안정 모드, 배터리 0x03)
+  - R08 수동 건강 측정 프레임 (0x69 시작 / 0x6A 정지) 및 값 해석 규칙
+  - Rokid 글래스 어시스턴트(1.28+) 바인더 트랜잭션 코드와 씬(scene) 명령 이름
+  - 접근성 서비스로 반지 키를 안경 조작으로 바꾸는 방식과 탭 시퀀스 인식 개념
+
+이 앱의 나머지 코드(한국어 UI, HUD 레이아웃, 설정 모델, 테스트, 안내서)는
+새로 작성했으며 같은 Apache License 2.0 으로 배포합니다.
+
+서드파티 참고(코드 미사용)
+  - MRziyi/Halo-Ring (AGPL-3.0) — 제스처·부가기능 구성 참고만 했고 코드는 사용하지 않았습니다.
+
+Rokid, QRing, R08 은 각 회사의 상표입니다. 이 앱은 Rokid 또는 R08 제조사와 제휴하지 않은
+개인용 도구입니다.
