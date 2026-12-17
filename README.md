@@ -43,6 +43,10 @@
 | `:phone` | 폰 브릿지 (`com.balni.r08ring.phone`) — SPP 서버·피클 호출 |
 | `:spp` | 공용 프로토콜 (순수 Java) — 한 줄 JSON 패킷·파싱·라우팅·호출 기록 |
 
+앱 안(Activity)과 앱 밖(접근성 서비스)의 판단은 `core/KeyGesture`(키→탭·스와이프·홀드),
+`core/InputPolicy`(반지 입력인가), `core/SoundPlan`(결과→확인음), `core/BatteryPlan`(배터리 재요청)에
+모여 있어 두 곳이 같은 규칙으로 움직입니다.
+
 ## 부가기능 화면 14줄
 
 1. 반응 모드 — 안정(1칸씩) / 빠른(연속 스와이프 시 2칸)
@@ -75,18 +79,25 @@ export BALNI_KEYSTORE=$HOME/.android/debug.keystore
 ./gradlew :spp:test :app:testDebugUnitTest
 ```
 
-- **162개** 단위 테스트(`:spp` 27 + `:app` 135): 패킷/체크섬/배터리/건강 파싱, 1~4탭 판별(창 480ms·바운스 35ms), 절전 모드 입력 차단,
+- **164개** 단위 테스트(`:spp` 27 + `:app` 137): 패킷/체크섬/배터리/건강 파싱, 1~4탭 판별(창 480ms·바운스 35ms), 절전 모드 입력 차단,
   콤보/홀드 라우팅, 설정 저장·복원, 부가기능 토글, 가드 정책, 포커스·스크롤, 끝단 시뮬레이션,
   반지 이름·서비스 UUID 판별(오탐 방지), 키 분류(미디어 키·다리 터치패드), 터치 스와이프 판정(56px),
   이동 문지기(260ms), 메인 화면 포커스 전체 순회(위→아래), 하이로키드·피클 선택·저장,
   HUD 오류 사유·접근성 버튼·포커스 상자,
   SPP 한 줄 JSON 쓰기/읽기·깨진 줄·버전 거부, 패킷 종류별 필드, 폰 라우팅(딥링크→런처→없음),
   마지막 호출 문구, 반지→폰→결과 회신 흐름, 앱 밖에서도 반지가 작동하는지(화면 앞 판정),
-  확인음 파형(길이·주파수·페이드·두 음), 반지 입력 수락 규칙(이름·외부·가상·미디어 키), 배터리 표기(반지 --%/충전 82%)
+  확인음 파형(길이·주파수·페이드·두 음), 반지 입력 수락 규칙(이름·외부·가상·미디어 키), 배터리 표기(반지 --%/충전 82%),
+  **스트레스 시뮬레이션 107가지 상황**(입력 장치 52조합 · UP 만 온 키 · 연속 터치 타이머 · 콤보/홀드/절전 ·
+  앱 안/밖 전환 · 배터리 재요청 · 확인음 파형)
 - HUD 검사(실제 한글 폰트): `tools/hud/VerifyHud.java`
 
 ```bash
-javac -encoding UTF-8 -d build/hud/classes $(find app/src/main/java/com/balni/r08ring/core spp/src/main/java -name '*.java') tools/hud/VerifyHud.java
+# core 는 입력 판정(KeyMap·RingMatcher)까지 참조하므로 android.jar 를 컴파일 때만 붙인다.
+javac -encoding UTF-8 -cp $ANDROID_HOME/platforms/android-36/android.jar -d build/hud/classes \
+  $(find app/src/main/java/com/balni/r08ring/core spp/src/main/java -name '*.java') \
+  app/src/main/java/com/balni/r08ring/ble/RingMatcher.java \
+  app/src/main/java/com/balni/r08ring/input/KeyMap.java \
+  tools/hud/VerifyHud.java
 java -Djava.awt.headless=true -cp build/hud/classes VerifyHud docs
 ```
 

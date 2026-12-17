@@ -25,6 +25,7 @@ import android.os.Looper;
 import android.os.ParcelUuid;
 import android.util.Log;
 
+import com.balni.r08ring.core.BatteryPlan;
 import com.balni.r08ring.core.HealthMetric;
 import com.balni.r08ring.core.RingProtocol;
 
@@ -66,9 +67,9 @@ public final class RingBle {
     private static final long DIRECT_CONNECT_TIMEOUT_MS = 12_000L;
     /** GATT 연결은 됐는데 서비스 탐색이 끝나지 않을 때. */
     private static final long SERVICE_TIMEOUT_MS = 10_000L;
-    private static final long BATTERY_POLL_MS = 180_000L;
+    private static final long BATTERY_POLL_MS = BatteryPlan.POLL_MS;
     /** CCCD 알림을 켠 직후 배터리 응답이 없을 때 한 번 더 묻는 시각. */
-    private static final long BATTERY_RETRY_MS = 2_000L;
+    private static final long BATTERY_RETRY_MS = BatteryPlan.RETRY_MS;
 
     // 화면에 그대로 띄우는 오류 사유. 무엇을 고쳐야 하는지까지 한 줄에 담는다.
     static final String ERROR_SCAN_TIMEOUT = "반지 못 찾음 — 폰 QRing 연결 해제";
@@ -156,7 +157,7 @@ public final class RingBle {
      * 없으면 한 번만 다시 물어본다(사용자 요청 "반지 배터리 표시해주고" — 화면에 --% 로 남지 않게).
      */
     private final Runnable batteryRetry = () -> {
-        if (isReady() && lastBattery < 0) {
+        if (isReady() && BatteryPlan.shouldRetry(lastBattery)) {
             requestBattery();
         }
     };

@@ -22,7 +22,6 @@ import android.widget.Toast;
 import com.balni.r08ring.audio.RingSound;
 import com.balni.r08ring.ble.RingBle;
 import com.balni.r08ring.ble.RingHub;
-import com.balni.r08ring.ble.RingMatcher;
 import com.balni.r08ring.core.ExtraList;
 import com.balni.r08ring.core.FocusNavigator;
 import com.balni.r08ring.core.GestureRouter;
@@ -30,8 +29,11 @@ import com.balni.r08ring.core.HealthMetric;
 import com.balni.r08ring.core.HudLayout;
 import com.balni.r08ring.core.HudModel;
 import com.balni.r08ring.core.HudScene;
+import com.balni.r08ring.core.InputPolicy;
+import com.balni.r08ring.core.KeyGesture;
 import com.balni.r08ring.core.RingAction;
 import com.balni.r08ring.core.RingSettings;
+import com.balni.r08ring.core.SoundPlan;
 import com.balni.r08ring.core.TextMetrics;
 import com.balni.r08ring.core.ToneGen;
 import com.balni.r08ring.input.KeyMap;
@@ -580,30 +582,30 @@ public final class MainActivity extends Activity implements HudView.Listener, Ri
             return true;
         }
         // DOWN 없이 UP 만 들어오는 HID/AVRCP 입력도 짧은 탭·스와이프로 본다.
-        long duration = (downKey == KeyEvent.KEYCODE_UNKNOWN || event.getKeyCode() != downKey)
-                ? 0L : event.getEventTime() - downAt;
+        boolean sawDown = downKey != KeyEvent.KEYCODE_UNKNOWN && event.getKeyCode() == downKey;
+        long duration = sawDown ? event.getEventTime() - downAt : 0L;
         downKey = KeyEvent.KEYCODE_UNKNOWN;
-        int code = event.getKeyCode();
-        if (code == KeyEvent.KEYCODE_BACK || code == KeyEvent.KEYCODE_ESCAPE) {
-            goBack();
-            return true;
+        // 제스처 판단은 core/KeyGesture 한 곳에서 — 앱 밖(접근성 서비스)과 같은 규칙이다.
+        switch (KeyGesture.of(event.getKeyCode(), sawDown, duration)) {
+            case BACK:
+                goBack();
+                return true;
+            case HOLD:
+                handleResult(router.onHold(now));
+                return true;
+            case SWIPE_UP:
+                handleResult(router.onSwipe(now, true));
+                return true;
+            case SWIPE_DOWN:
+                handleResult(router.onSwipe(now, false));
+                return true;
+            case TAP:
+                handleResult(router.onTap(now));
+                return true;
+            case NONE:
+            default:
+                return false;
         }
-        boolean tapKey = KeyMap.isTapKey(code);
-        boolean up = KeyMap.isSwipeUpKey(code);
-        boolean down = KeyMap.isSwipeDownKey(code);
-        if (!tapKey && !up && !down) {
-            return false;
-        }
-        if (tapKey && duration >= RingA11yService.HOLD_MS) {
-            handleResult(router.onHold(now));
-            return true;
-        }
-        if (up || down) {
-            handleResult(router.onSwipe(now, up));
-            return true;
-        }
-        handleResult(router.onTap(now));
-        return true;
     }
 
     private void handleResult(GestureRouter.Result result) {
@@ -611,17 +613,19 @@ public final class MainActivity extends Activity implements HudView.Listener, Ri
             return;
         }
         RingSettings settings = hub.settings();
+        ToneGen.Cue sound = SoundPlan.forKind(result.kind);
+        if (sound != null) {
+            cue(sound);
+        }
         switch (result.kind) {
             case WAIT:
-                // 탭 하나가 먹었다 — 바로 '틱'. 창은 매번 새 마감 시각으로 다시 건다.
-                cue(ToneGen.Cue.TAP);
+                // 창은 매번 새 마감 시각으로 다시 건다(두 번째 탭에서 타이머 연장).
                 handler.removeCallbacks(flushRunnable);
                 pendingFlush = true;
                 long delay = Math.max(1L, router.deadline(SystemClock.uptimeMillis()) - SystemClock.uptimeMillis());
                 handler.postDelayed(flushRunnable, delay);
                 break;
             case SLOT: {
-                cue(ToneGen.Cue.CONFIRM);
                 RingAction action = settings.actionFor(result.tapCount);
                 if (action == RingAction.SELECT) {
                     activateFocused();
@@ -634,29 +638,22 @@ public final class MainActivity extends Activity implements HudView.Listener, Ri
                 break;
             }
             case COMBO_UP:
-                cue(ToneGen.Cue.CONFIRM);
                 RingActions.runCombo(this, settings.comboUp());
                 break;
             case COMBO_DOWN:
-                cue(ToneGen.Cue.CONFIRM);
                 RingActions.runCombo(this, settings.comboDown());
                 break;
             case HOLD:
-                cue(ToneGen.Cue.CONFIRM);
                 RingActions.runHold(this, settings.holdAction());
                 render();
                 break;
             case MOVE_FORWARD:
-                cue(ToneGen.Cue.SWIPE_DOWN);
                 moveFocus(true);
                 break;
             case MOVE_BACKWARD:
-                cue(ToneGen.Cue.SWIPE_UP);
                 moveFocus(false);
                 break;
             case BLOCKED:
-                cue(ToneGen.Cue.BLOCKED);
-                break;
             default:
                 break;
         }
@@ -874,22 +871,12 @@ public final class MainActivity extends Activity implements HudView.Listener, Ri
      */
     private boolean isRingInput(InputDevice device, int keyCode) {
         String name = device == null ? null : device.getName();
-        String ringName = hub == null ? null : hub.deviceName();
-        // 이름으로 반지가 확인되면(또는 BLE 로 붙은 반지와 같은 이름이면) 어떤 키든 반지 것이다.
-        if (RingMatcher.looksLikeRingName(name)
-                || (ringName != null && RingMatcher.sameName(name, ringName))) {
-            return true;
-        }
         boolean external = device == null
                 || (name != null && name.toLowerCase(java.util.Locale.US).contains("virtual"))
                 || isExternalDevice(device);
-        if (!RingMatcher.isAcceptableRingInput(name, ringName, external,
-                KeyMap.isMediaKey(keyCode), hub != null && hub.isConnected())) {
-            return false;
-        }
-        // 이름을 모르는 외부 장치의 방향·뒤로 키는 안경 다리 터치패드·키보드의 것일 수 있으므로
-        // 반지 전용 처리로 가로채지 않는다(커서 이동은 아래 DPAD 경로가 맡는다).
-        return !KeyMap.isDpadKey(keyCode) && !KeyMap.isBackKey(keyCode);
+        // 앱 밖 접근성 서비스와 같은 기준(core/InputPolicy)을 쓴다.
+        return InputPolicy.accepts(name, hub == null ? null : hub.deviceName(), external,
+                keyCode, hub != null && hub.isConnected());
     }
 
     private static boolean isExternalDevice(InputDevice device) {

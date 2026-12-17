@@ -14,10 +14,12 @@ import android.view.accessibility.AccessibilityEvent;
 
 import com.balni.r08ring.audio.RingSound;
 import com.balni.r08ring.ble.RingHub;
-import com.balni.r08ring.ble.RingMatcher;
 import com.balni.r08ring.core.GestureRouter;
 import com.balni.r08ring.core.GuardPolicy;
+import com.balni.r08ring.core.InputPolicy;
+import com.balni.r08ring.core.KeyGesture;
 import com.balni.r08ring.core.RingSettings;
+import com.balni.r08ring.core.SoundPlan;
 import com.balni.r08ring.core.ToneGen;
 import com.balni.r08ring.input.KeyMap;
 
@@ -32,7 +34,8 @@ import com.balni.r08ring.input.KeyMap;
 public final class RingA11yService extends AccessibilityService {
 
     private static final String TAG = "BalniRingA11y";
-    public static final long HOLD_MS = 520L;
+    /** 길게 누르기 기준 — {@link KeyGesture#HOLD_MS} 와 같은 값(밖에서 참조하는 곳이 있어 남겨 둠). */
+    public static final long HOLD_MS = KeyGesture.HOLD_MS;
 
     private static volatile RingA11yService instance;
 
@@ -164,31 +167,32 @@ public final class RingA11yService extends AccessibilityService {
         }
         // HID·AVRCP 로 들어온 키는 DOWN 없이 UP 만 오기도 한다(반지가 키를 '누름' 상태로
         // 보내지 않는 모드). 그때도 짧은 탭/스와이프로 처리해야 터치가 먹는다.
-        long duration = (downKey == KeyEvent.KEYCODE_UNKNOWN || keyCode != downKey)
-                ? 0L : event.getEventTime() - downAt;
+        boolean sawDown = downKey != KeyEvent.KEYCODE_UNKNOWN && keyCode == downKey;
+        long duration = sawDown ? event.getEventTime() - downAt : 0L;
         downKey = KeyEvent.KEYCODE_UNKNOWN;
         lastConsumedAt = now;
 
-        if (isBackKey(keyCode)) {
-            routeBack();
-            return true;
+        // 제스처 판단은 core/KeyGesture 한 곳에서 — 앱 안(Activity)과 같은 규칙이다.
+        switch (KeyGesture.of(keyCode, sawDown, duration)) {
+            case BACK:
+                routeBack();
+                return true;
+            case HOLD:
+                dispatch(router.onHold(now));
+                return true;
+            case SWIPE_UP:
+                dispatch(router.onSwipe(now, true));
+                return true;
+            case SWIPE_DOWN:
+                dispatch(router.onSwipe(now, false));
+                return true;
+            case TAP:
+                dispatch(router.onTap(now));
+                return true;
+            case NONE:
+            default:
+                return false;
         }
-        boolean tapKey = isTapKey(keyCode);
-        boolean up = isSwipeUpKey(keyCode);
-        boolean down = isSwipeDownKey(keyCode);
-        if (!tapKey && !up && !down) {
-            return false;
-        }
-        if (tapKey && duration >= HOLD_MS) {
-            dispatch(router.onHold(now));
-            return true;
-        }
-        if (up || down) {
-            dispatch(router.onSwipe(now, up));
-            return true;
-        }
-        dispatch(router.onTap(now));
-        return true;
     }
 
     private void routeBack() {
@@ -200,10 +204,13 @@ public final class RingA11yService extends AccessibilityService {
             return;
         }
         RingSettings settings = RingHub.get(this).settings();
+        // 소리는 결과 종류에서 한 번에 정한다(core/SoundPlan — 앱 안과 같은 표).
+        ToneGen.Cue sound = SoundPlan.forKind(result.kind);
+        if (sound != null) {
+            cue(sound);
+        }
         switch (result.kind) {
             case WAIT:
-                // 탭이 하나 먹었다 — 바로 '틱'.
-                cue(ToneGen.Cue.TAP);
                 // 창을 매번 새 마감 시각으로 다시 건다. 예전에는 pendingFlush 만 보고 있어서
                 // 두 번째 탭이 와도 타이머가 연장되지 않아 2·3터치가 1터치로 확정됐다.
                 handler.removeCallbacks(flushRunnable);
@@ -212,33 +219,25 @@ public final class RingA11yService extends AccessibilityService {
                 handler.postDelayed(flushRunnable, delay);
                 break;
             case SLOT:
-                cue(ToneGen.Cue.CONFIRM);
                 RingActions.run(this, settings.actionFor(result.tapCount),
                         settings.launchPackageFor(result.tapCount));
                 break;
             case COMBO_UP:
-                cue(ToneGen.Cue.CONFIRM);
                 RingActions.runCombo(this, settings.comboUp());
                 break;
             case COMBO_DOWN:
-                cue(ToneGen.Cue.CONFIRM);
                 RingActions.runCombo(this, settings.comboDown());
                 break;
             case HOLD:
-                cue(ToneGen.Cue.CONFIRM);
                 RingActions.runHold(this, settings.holdAction());
                 break;
             case MOVE_FORWARD:
-                cue(ToneGen.Cue.SWIPE_DOWN);
                 navigator().move(true);
                 break;
             case MOVE_BACKWARD:
-                cue(ToneGen.Cue.SWIPE_UP);
                 navigator().move(false);
                 break;
             case BLOCKED:
-                cue(ToneGen.Cue.BLOCKED);
-                break;
             case NOTHING:
             default:
                 break;
@@ -286,23 +285,9 @@ public final class RingA11yService extends AccessibilityService {
         InputDevice device = event.getDevice();
         String name = device == null ? null : device.getName();
         RingHub hub = RingHub.get(this);
-        String ringName = hub.deviceName();
-        boolean ringConnected = hub.isConnected();
-        boolean external = isExternalSource(device, name);
-        if (!RingMatcher.isAcceptableRingInput(name, ringName, external,
-                KeyMap.isMediaKey(keyCode), ringConnected)) {
-            return false;
-        }
-        // 이름으로 반지가 확인되면 어떤 키든 반지 것이다.
-        if (RingMatcher.looksLikeRingName(name)
-                || (ringName != null && RingMatcher.sameName(name, ringName))) {
-            return true;
-        }
-        // 이름으로는 반지가 아닌 외부 장치(블루투스 키보드·리모컨)일 때:
-        // 안경 다리 터치패드의 DPAD·뒤로·볼륨 키까지 가로채면 다른 앱의 커서가 멈춘다.
-        // 그래서 앱 밖에서는 반지가 보내는 미디어/탭 키만 받는다.
-        return !(KeyMap.isDpadKey(keyCode) || KeyMap.isBackKey(keyCode)
-                || KeyMap.isVolumeOrPageKey(keyCode));
+        // 앱 밖(24시간)에서도 반지 키를 받되, 안경 다리 터치패드·헤드셋 키는 가로채지 않는다.
+        return InputPolicy.accepts(name, hub.deviceName(), isExternalSource(device, name),
+                keyCode, hub.isConnected());
     }
 
     /**
@@ -321,22 +306,6 @@ public final class RingA11yService extends AccessibilityService {
         } catch (RuntimeException exception) {
             return false;
         }
-    }
-
-    private boolean isTapKey(int keyCode) {
-        return KeyMap.isTapKey(keyCode);
-    }
-
-    private boolean isSwipeUpKey(int keyCode) {
-        return KeyMap.isSwipeUpKey(keyCode);
-    }
-
-    private boolean isSwipeDownKey(int keyCode) {
-        return KeyMap.isSwipeDownKey(keyCode);
-    }
-
-    private boolean isBackKey(int keyCode) {
-        return KeyMap.isBackKey(keyCode);
     }
 
     private boolean isMapped(int keyCode) {
