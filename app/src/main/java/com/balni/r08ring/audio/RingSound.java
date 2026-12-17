@@ -16,6 +16,10 @@ import com.balni.r08ring.core.ToneGen;
 /**
  * 반지 터치가 먹었는지 귀로 알려 주는 초단시간 확인음 재생기.
  *
+ * <p>1.6 에서 소리를 <b>부드러운 저·중음 물방울/마림바 톤</b>(580/660/480/520→660/260Hz,
+ * 진폭 0.20~0.25)으로 바꿨습니다. 파형은 {@link ToneGen} 이 코사인 페이드를 넣어 만들고,
+ * 이 클래스는 그 PCM 을 그대로 재생합니다.</p>
+ *
  * <p>지연이 생기면 "터치가 먹었나?" 를 확인하려고 다시 누르게 되므로, 재생 경로에 아무 준비도
  * 남기지 않았다.</p>
  * <ol>
@@ -62,6 +66,8 @@ public final class RingSound {
     private HandlerThread thread;
     private Handler handler;
     private ToneGenerator fallback;
+    /** 사용자가 고른 확인음 크기(0~100). 새로 만드는 AudioTrack 에도 이 값을 바로 적용한다. */
+    private volatile int volumePercent = 100;
 
     private RingSound(Context context) {
         this.context = context;
@@ -165,6 +171,13 @@ public final class RingSound {
                     .setTransferMode(AudioTrack.MODE_STATIC)
                     .setBufferSizeInBytes(bufferBytes)
                     .build();
+            // 파형 자체의 진폭(0.20~0.25)에 사용자가 고른 크기를 한 번 더 곱한다.
+            // 예전에는 setVolume 을 먼저 불러도 나중에 만든 트랙에 반영되지 않았다.
+            try {
+                created.setVolume(volumePercent / 100f);
+            } catch (RuntimeException ignored) {
+                // 볼륨 조절을 지원하지 않는 기기
+            }
             int written = created.write(pcm, 0, pcm.length);
             if (written <= 0) {
                 throw new IllegalStateException("AudioTrack write=" + written);
@@ -206,7 +219,8 @@ public final class RingSound {
     private void playFallback(ToneGen.Cue cue) {
         try {
             if (fallback == null) {
-                fallback = new ToneGenerator(AudioManager.STREAM_MUSIC, 80);
+                // 1.6 — 대체음도 부드럽게. 시스템 음은 진폭을 낮출 수 없어 볼륨을 80 → 60 으로 낮춘다.
+                fallback = new ToneGenerator(AudioManager.STREAM_MUSIC, 60);
             }
             int tone;
             switch (cue) {
@@ -261,8 +275,9 @@ public final class RingSound {
 
     /** 소리 크기(0~100). 폰의 미디어 볼륨을 따른다. */
     public void setVolume(int percent) {
+        volumePercent = Math.max(0, Math.min(100, percent));
         run(() -> {
-            int clamped = Math.max(0, Math.min(100, percent));
+            int clamped = volumePercent;
             for (int i = 0; i < tracks.length; i++) {
                 AudioTrack track = tracks[i];
                 if (track != null) {

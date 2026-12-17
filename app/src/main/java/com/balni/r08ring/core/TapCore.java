@@ -15,8 +15,15 @@ public final class TapCore {
      * 따로 나므로 사용자는 기다리는 느낌을 받지 않는다.
      */
     public static final long DEFAULT_WINDOW_MS = 480L;
-    /** 손가락 바운스/키 중복으로 들어오는 같은 탭 무시 구간. */
-    public static final long BOUNCE_MS = 35L;
+    /**
+     * 손가락 바운스/키 중복으로 들어오는 같은 탭 무시 구간.
+     *
+     * <p>1.6 에서 35ms → 75ms 로 넓혔습니다. 반지는 눌렀다 뗄 때 물리 스위치와 정전식 센서가
+     * 각각 한 번씩, 40~70ms 사이로 두 번 잡히는 일이 있습니다. 35ms 였을 때는 이 두 번째 입력이
+     * <b>진짜 2터치</b>로 세어져 '1터치 하려다 뒤로가기'가 났습니다. 반지가 같은 누름을 두 번
+     * 보내는 실제 간격을 덮도록 넓혔습니다.</p>
+     */
+    public static final long BOUNCE_MS = 75L;
     public static final int MAX_TAPS = 4;
 
     /** 아무 일도 없이 대기 중 */

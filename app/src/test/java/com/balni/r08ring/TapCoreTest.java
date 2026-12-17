@@ -83,7 +83,7 @@ public class TapCoreTest {
     @Test
     public void defaultWindowIsWideEnoughForSmallRingTaps() {
         assertEquals(480L, TapCore.DEFAULT_WINDOW_MS);
-        assertEquals(35L, TapCore.BOUNCE_MS);
+        assertEquals(75L, TapCore.BOUNCE_MS);
         TapCore core = new TapCore();
         assertEquals(TapCore.WAITING, core.onTap(0));
         assertEquals(TapCore.WAITING, core.onTap(300));

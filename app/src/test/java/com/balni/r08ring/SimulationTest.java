@@ -97,7 +97,7 @@ public class SimulationTest {
     public void swipesMoveAndScroll() {
         Session session = new Session();
         session.swipe(0, false);           // 아래로 → 앞으로
-        session.swipe(400, true);          // 위로 → 뒤로
+        session.swipe(500, true);          // 위로 → 뒤로(1.6 반동 게이트 420ms 밖)
         assertEquals(List.of("MOVE_FORWARD", "MOVE_BACKWARD"), session.log);
     }
 

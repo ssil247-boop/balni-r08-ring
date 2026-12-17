@@ -30,6 +30,7 @@ import com.balni.r08ring.core.HudLayout;
 import com.balni.r08ring.core.HudModel;
 import com.balni.r08ring.core.HudScene;
 import com.balni.r08ring.core.InputPolicy;
+import com.balni.r08ring.core.KeyDebounce;
 import com.balni.r08ring.core.KeyGesture;
 import com.balni.r08ring.core.RingAction;
 import com.balni.r08ring.core.RingSettings;
@@ -64,6 +65,8 @@ public final class MainActivity extends Activity implements HudView.Listener, Ri
      * 여러 개 보내기 때문에 간격을 넉넉히 둔다).
      */
     private final MoveGate moveGate = new MoveGate();
+    /** 같은 키가 떼진 뒤 60ms 안에 또 들어오는 중복(손가락이 떨려 다시 닿음)을 버린다. 1.6. */
+    private final KeyDebounce keyDebounce = new KeyDebounce();
     private final List<String> appPackages = new ArrayList<>();
     private final List<String> appLabels = new ArrayList<>();
 
@@ -572,6 +575,12 @@ public final class MainActivity extends Activity implements HudView.Listener, Ri
         long now = SystemClock.uptimeMillis();
         if (event.getAction() == KeyEvent.ACTION_DOWN) {
             if (event.getRepeatCount() > 0) {
+                // 길게 누르는 동안 반복해서 오는 DOWN 은 첫 DOWN 이 이미 처리했다.
+                return true;
+            }
+            // 손가락이 떼지며 같은 키가 한 번 더 오거나(UP 직후 60ms 안), UP 없이 같은 DOWN 이
+            // 또 오면 한 번의 누름으로 본다(1.6 — 서비스와 같은 규칙, core/KeyDebounce).
+            if (keyDebounce.reject(event.getKeyCode(), false, now)) {
                 return true;
             }
             downKey = event.getKeyCode();
@@ -579,6 +588,9 @@ public final class MainActivity extends Activity implements HudView.Listener, Ri
             return true;
         }
         if (event.getAction() != KeyEvent.ACTION_UP) {
+            return true;
+        }
+        if (keyDebounce.reject(event.getKeyCode(), true, now)) {
             return true;
         }
         // DOWN 없이 UP 만 들어오는 HID/AVRCP 입력도 짧은 탭·스와이프로 본다.

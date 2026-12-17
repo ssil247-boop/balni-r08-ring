@@ -7,6 +7,7 @@ import com.balni.r08ring.core.BatteryPlan;
 import com.balni.r08ring.core.BatteryText;
 import com.balni.r08ring.core.GestureRouter;
 import com.balni.r08ring.core.InputPolicy;
+import com.balni.r08ring.core.KeyDebounce;
 import com.balni.r08ring.core.KeyGesture;
 import com.balni.r08ring.core.RingSettings;
 import com.balni.r08ring.core.SoundPlan;
@@ -28,8 +29,20 @@ import static org.junit.Assert.assertTrue;
  * 반지 한 번의 입력부터 소리까지, 앱이 실제로 쓰는 <b>같은 클래스</b>로 끝까지 돌려 보는 스트레스 시뮬레이션.
  *
  * <p>단위 테스트가 한 함수씩 확인하는 것과 달리, 여기서는 입력 장치 이름 → {@link InputPolicy} →
- * {@link KeyGesture} → {@link GestureRouter} → {@link SoundPlan} → {@link ToneGen} 순서를 실제 순서대로
- * 이어 붙여 60가지가 넘는 상황을 한 번에 돌린다. 하나라도 어긋나면 실패 목록에 이름이 남는다.</p>
+ * {@link KeyDebounce} → {@link KeyGesture} → {@link GestureRouter}(스와이프 안정화 게이트 포함) →
+ * {@link SoundPlan} → {@link ToneGen} 순서를 실제 순서대로 이어 붙여 <b>120가지가 넘는</b> 상황을
+ * 한 번에 돌린다. 하나라도 어긋나면 실패 목록에 이름이 남는다.</p>
+ *
+ * <p>1.6 에서 늘어난 그룹 — 사용자 보고 "링앱도 전보단 터치가 먹지만 아직도 와리가리해.
+ * 터치음도 좀 더 부드럽게해. 터치와 스크롤 더 개선해. 시뮬레이션 100번이상해."</p>
+ * <ul>
+ *   <li>{@code 반동} 20 — 반대 방향 반동(와리가리)이 커서를 되돌리지 않는지</li>
+ *   <li>{@code 중복} 15 — 340ms 안 같은 방향 스와이프가 두 칸 가지 않는지</li>
+ *   <li>{@code 바운스} 15 — 75ms 안 같은 탭(물리·정전식 이중 입력), 60ms 키 중복</li>
+ *   <li>{@code 터치} 25 — 1~4터치·콤보·홀드·절전·앱 앞뒤</li>
+ *   <li>{@code 장치} 30 — {@code Virtual}·{@code null}·연결/미연결</li>
+ *   <li>{@code 파형} 16 — 부드러운 확인음의 주파수·길이·진폭·RMS·코사인 페이드</li>
+ * </ul>
  */
 public class StressSimulationTest {
 
@@ -38,21 +51,27 @@ public class StressSimulationTest {
     private static final int TAP_KEY = KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE;
     private static final int NEXT_KEY = KeyEvent.KEYCODE_MEDIA_NEXT;
     private static final int PREV_KEY = KeyEvent.KEYCODE_MEDIA_PREVIOUS;
+    /** 반지 BLE 로 붙은 이름. */
+    private static final String RING = "R08-1234";
 
     // ------------------------------------------------------------ 시뮬레이터
 
     /**
      * 앱의 입력 파이프라인을 그대로 흉내 낸다.
-     * 접근성 서비스(앱 밖)와 Activity(앱 안)는 같은 규칙({@link InputPolicy}·{@link KeyGesture})을
-     * 쓰고, 확정 타이머만 각자 Handler 로 건다 — 여기서는 그 타이머를 {@link #flushAt} 으로 흉내 낸다.
+     * 접근성 서비스(앱 밖)와 Activity(앱 안)는 같은 규칙({@link InputPolicy}·{@link KeyDebounce}·
+     * {@link KeyGesture}·{@link GestureRouter})을 쓰고, 확정 타이머만 각자 Handler 로 건다 —
+     * 여기서는 그 타이머를 {@link #flushAt} 으로 흉내 낸다.
      */
     private static final class Bench {
         final RingSettings settings = RingSettings.defaults();
         final GestureRouter router = new GestureRouter(settings);
         final AppPresence presence = new AppPresence();
+        final KeyDebounce debounce = new KeyDebounce();
         final List<String> actions = new ArrayList<>();
         final List<ToneGen.Cue> sounds = new ArrayList<>();
         final List<String> dropped = new ArrayList<>();
+        /** 커서가 실제로 움직인 시각 — 무작위 스트림 검사에서 '두 칸' 간격을 재는 데 쓴다. */
+        final List<Long> moveTimes = new ArrayList<>();
         long now;
         /** 예약된 flush 시각(예약이 없으면 -1). 두 번째 탭에서 이 값이 뒤로 밀리는지가 핵심. */
         long flushAt = -1;
@@ -63,13 +82,32 @@ public class StressSimulationTest {
 
         /**
          * 키 하나를 누르고 뗀 것처럼 넣는다(시각은 부르는 쪽이 정한다 — 간격을 그대로 재기 위해).
+         * <ol>
+         *   <li>기기 판정({@link InputPolicy})</li>
+         *   <li>키 중복 판정({@link KeyDebounce}) — UP 직후 60ms 안 같은 키, UP 없이 같은 DOWN</li>
+         *   <li>제스처 판정({@link KeyGesture})</li>
+         *   <li>라우터({@link GestureRouter})</li>
+         * </ol>
          * 받아들여지지 않으면 false.
          */
         boolean key(String device, String ringName, boolean external, int keyCode,
-                    boolean ringConnected, boolean sawDown, long duration) {
+                    boolean ringConnected, boolean sawDown, long duration, long gapMs) {
+            now += gapMs;
             boolean accepted = InputPolicy.accepts(device, ringName, external, keyCode, ringConnected);
+            if (!accepted) {
+                dropped.add(keyName(keyCode));
+                return false;
+            }
+            if (debounce.reject(keyCode, false, now)) {
+                dropped.add("DUP_DOWN:" + keyName(keyCode));
+                return false;
+            }
+            if (debounce.reject(keyCode, true, now)) {
+                dropped.add("DUP_UP:" + keyName(keyCode));
+                return false;
+            }
             KeyGesture.Kind gesture = KeyGesture.of(keyCode, sawDown, duration);
-            if (!accepted || gesture == KeyGesture.Kind.NONE) {
+            if (gesture == KeyGesture.Kind.NONE) {
                 dropped.add(keyName(keyCode));
                 return false;
             }
@@ -77,20 +115,23 @@ public class StressSimulationTest {
             return true;
         }
 
+        /** UP 없이 같은 키의 DOWN 이 또 들어온 경우. true 면 중복으로 버려진 것. */
+        boolean repeatedDown(int keyCode, long gapMs) {
+            now += gapMs;
+            return debounce.reject(keyCode, false, now);
+        }
+
         /** 반지(이름 확인됨)의 짧은 탭. */
         void ringTap(long gapMs) {
-            now += gapMs;
-            key("R08-1234", "R08-1234", true, TAP_KEY, true, true, 60);
+            key(RING, RING, true, TAP_KEY, true, true, 60, gapMs);
         }
 
         void ringSwipe(boolean up, long gapMs) {
-            now += gapMs;
-            key("R08-1234", "R08-1234", true, up ? PREV_KEY : NEXT_KEY, true, true, 60);
+            key(RING, RING, true, up ? PREV_KEY : NEXT_KEY, true, true, 60, gapMs);
         }
 
         void ringHold(long gapMs) {
-            now += gapMs;
-            key("R08-1234", "R08-1234", true, TAP_KEY, true, true, KeyGesture.HOLD_MS);
+            key(RING, RING, true, TAP_KEY, true, true, KeyGesture.HOLD_MS, gapMs);
         }
 
         /** 시간이 흐르면 예약된 flush 를 실행한다(Handler.postDelayed 와 같은 역할). */
@@ -104,6 +145,16 @@ public class StressSimulationTest {
                 return;
             }
             now = target;
+        }
+
+        int moveCount() {
+            int moves = 0;
+            for (String action : actions) {
+                if (action.startsWith("MOVE")) {
+                    moves++;
+                }
+            }
+            return moves;
         }
 
         private void route(KeyGesture.Kind gesture) {
@@ -156,9 +207,11 @@ public class StressSimulationTest {
                     break;
                 case MOVE_FORWARD:
                     actions.add("MOVE_FORWARD");
+                    moveTimes.add(now);
                     break;
                 case MOVE_BACKWARD:
                     actions.add("MOVE_BACKWARD");
+                    moveTimes.add(now);
                     break;
                 case BLOCKED:
                     actions.add("BLOCKED");
@@ -194,6 +247,32 @@ public class StressSimulationTest {
         }
     }
 
+    private static <T> int countOf(List<T> list, T value) {
+        int count = 0;
+        for (T item : list) {
+            if (value.equals(item)) {
+                count++;
+            }
+        }
+        return count;
+    }
+
+    private static int peakOf(short[] pcm, int from, int length) {
+        int peak = 0;
+        for (int i = from; i < from + length && i < pcm.length; i++) {
+            peak = Math.max(peak, Math.abs(pcm[i]));
+        }
+        return peak;
+    }
+
+    private static double rmsOf(short[] pcm) {
+        long energy = 0;
+        for (short value : pcm) {
+            energy += (long) value * value;
+        }
+        return Math.sqrt(energy / (double) pcm.length);
+    }
+
     /** 시나리오 하나를 담는 그릇 — 이름과 검사 본문. */
     private interface Body {
         void run() throws Exception;
@@ -218,150 +297,212 @@ public class StressSimulationTest {
         runs.add(new Run(group, name, body));
     }
 
-    // ------------------------------------------------------------ 1. 입력 장치 × 연결 상태
-
-    private static boolean namer(String name) {
-        return name != null && name.startsWith("R08");
-    }
+    // ------------------------------------------------------------ 1. 입력 장치 × 연결 상태 (30)
 
     private void deviceScenarios() {
-        String[] names = {null, "Virtual", "R08-1234", "Rokid Glasses", "AVRCP"};
-        int[][] keys = {
-                {KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE, 1},
-                {KeyEvent.KEYCODE_MEDIA_NEXT, 1},
-                {KeyEvent.KEYCODE_DPAD_UP, 0},
-                {KeyEvent.KEYCODE_VOLUME_UP, 0},
-                {KeyEvent.KEYCODE_BACK, 0},
-        };
+        String[] names = {null, "Virtual", RING, "Rokid Glasses"};
+        int[] keys = {TAP_KEY, NEXT_KEY, KeyEvent.KEYCODE_DPAD_UP};
         for (String name : names) {
             for (int c = 0; c < 2; c++) {
-                for (int[] key : keys) {
+                for (int keyCode : keys) {
                     final String device = name;
-                    final int keyCode = key[0];
                     final boolean connected = c == 1;
-                    final boolean wantsKey = key[1] == 1;
-                    final boolean isRingName = namer(name);
-                    final boolean expected = isRingName || (connected && wantsKey);
+                    final boolean named = RING.equals(name);
+                    final boolean wantsName = keyCode == KeyEvent.KEYCODE_DPAD_UP;
+                    final boolean expected = named || (!wantsName && connected);
                     add("장치", "name=" + name + " connected=" + connected + " " + keyName(keyCode),
-                            () -> {
-                                boolean accepted = InputPolicy.accepts(device, "R08-1234", true,
-                                        keyCode, connected);
-                                assertEquals("수락 여부", expected, accepted);
-                            });
+                            () -> assertEquals("수락 여부", expected,
+                                    InputPolicy.accepts(device, RING, true, keyCode, connected)));
                 }
             }
         }
-        // 장치를 알 수 없는(null) 것과 이름이 Virtual 인 것은 같은 취급이어야 한다.
-        add("장치", "null 과 Virtual 은 같은 판정", () -> {
+        // 나머지 6종 — 실제로 반지가 다시 붙는 이름들.
+        add("장치", "AVRCP · 연결 중 · 탭 키", () ->
+                assertTrue(InputPolicy.accepts("AVRCP", RING, true, TAP_KEY, true)));
+        add("장치", "AVRCP · 미연결 · 탭 키는 거부", () ->
+                assertFalse(InputPolicy.accepts("AVRCP", RING, true, TAP_KEY, false)));
+        add("장치", "R08 Keyboard · 미연결 · DPAD 도 반지", () ->
+                assertTrue("이름이 반지면 연결 전에도 받는다",
+                        InputPolicy.accepts("R08 Keyboard", RING, false, KeyEvent.KEYCODE_DPAD_UP, false)));
+        add("장치", "QRing Keyboard · 미연결 · 스와이프", () ->
+                assertTrue(InputPolicy.accepts("QRing Keyboard", "QRing 2", false, NEXT_KEY, false)));
+        add("장치", "null · 연결 중 · ENTER 는 받는다", () ->
+                assertTrue(InputPolicy.accepts(null, RING, true, KeyEvent.KEYCODE_ENTER, true)));
+        add("장치", "null · 연결 중 · BACK 은 반지 이름일 때만", () ->
+                assertFalse(InputPolicy.accepts(null, RING, true, KeyEvent.KEYCODE_BACK, true)));
+        add("장치", "Virtual 과 null 은 같은 판정", () -> {
             for (int keyCode : new int[]{TAP_KEY, NEXT_KEY, PREV_KEY, KeyEvent.KEYCODE_ENTER,
                     KeyEvent.KEYCODE_DPAD_UP, KeyEvent.KEYCODE_BACK, KeyEvent.KEYCODE_VOLUME_UP}) {
                 assertEquals("key=" + keyName(keyCode),
-                        InputPolicy.accepts(null, "R08-1234", true, keyCode, true),
-                        InputPolicy.accepts("Virtual", "R08-1234", true, keyCode, true));
+                        InputPolicy.accepts(null, RING, true, keyCode, true),
+                        InputPolicy.accepts("Virtual", RING, true, keyCode, true));
             }
-        });
-        // BLE 로 붙은 이름과 HID 키보드 이름이 조금 달라도 같은 반지.
-        add("장치", "R08 Keyboard vs R08-1234", () ->
-                assertTrue(InputPolicy.accepts("R08 Keyboard", "R08-1234", false, TAP_KEY, true)));
-        add("장치", "다른 반지 계열 이름도 반지", () -> {
-            assertTrue(InputPolicy.accepts("QRing Keyboard", "QRing 2", false, NEXT_KEY, false));
-            assertTrue(InputPolicy.accepts("Colmi R02", null, false, KeyEvent.KEYCODE_BACK, false));
         });
         add("장치", "안경 다리 키보드는 반지가 아님", () ->
                 assertFalse("이름에 R08 이 없으면 DPAD 는 받지 않는다",
-                        InputPolicy.accepts("Rokid Glasses", "R08-1234", false,
+                        InputPolicy.accepts("Rokid Glasses", RING, false,
                                 KeyEvent.KEYCODE_DPAD_UP, true)));
+        add("장치", "반지 미연결이면 외부 장치 미디어 키도 거부", () ->
+                assertFalse(InputPolicy.accepts("Bluetooth Keyboard", null, true, NEXT_KEY, false)));
     }
 
-    // ------------------------------------------------------------ 2. DOWN 없이 UP 만
+    // ------------------------------------------------------------ 2. 반대 방향 반동 "와리가리" (20)
 
-    private void upOnlyScenarios() {
-        int[] keys = {TAP_KEY, NEXT_KEY, PREV_KEY, KeyEvent.KEYCODE_ENTER, KeyEvent.KEYCODE_BACK};
-        for (int keyCode : keys) {
-            add("UP만", keyName(keyCode) + " DOWN 없이 UP", () -> {
+    private void reboundScenarios() {
+        long[] gaps = {20, 60, 120, 200, 300, 380, 419};
+        for (long gap : gaps) {
+            add("반동", "아래→" + gap + "ms→위 는 반동으로 버림", () -> {
                 Bench bench = new Bench();
-                boolean accepted = bench.key("R08-1234", "R08-1234", true, keyCode, true, false, 0);
-                assertTrue("UP 만 와도 받아야 함", accepted);
-                KeyGesture.Kind kind = KeyGesture.of(keyCode, false, 0);
-                assertFalse("DOWN 을 못 봤으면 길게 누르기로 볼 수 없다", kind == KeyGesture.Kind.HOLD);
+                bench.ringSwipe(false, 0);
+                bench.ringSwipe(true, gap);
+                assertEquals("커서는 한 번만 움직여야 함(반동은 NOTHING 으로 소비)",
+                        List.of("MOVE_FORWARD", "NOTHING"), bench.actions);
+                assertEquals("소리도 한 번만", List.of(ToneGen.Cue.SWIPE_DOWN), bench.sounds);
+                assertEquals(1, bench.moveCount());
             });
         }
-        add("UP만", "DOWN 없이 UP → 탭으로 처리(소리 틱)", () -> {
+        for (long gap : gaps) {
+            add("반동", "위→" + gap + "ms→아래 는 반동으로 버림", () -> {
+                Bench bench = new Bench();
+                bench.ringSwipe(true, 0);
+                bench.ringSwipe(false, gap);
+                assertEquals(List.of("MOVE_BACKWARD", "NOTHING"), bench.actions);
+                assertEquals(List.of(ToneGen.Cue.SWIPE_UP), bench.sounds);
+            });
+        }
+        // 반동 경계 — 420ms 부터는 진짜 반대 스와이프.
+        add("반동", "아래→420ms→위 는 진짜 스와이프", () -> {
             Bench bench = new Bench();
-            bench.key("Virtual", "R08-1234", true, TAP_KEY, true, false, 0);
-            assertEquals(List.of("WAIT"), bench.actions);
-            assertEquals(List.of(ToneGen.Cue.TAP), bench.sounds);
+            bench.ringSwipe(false, 0);
+            bench.ringSwipe(true, GestureRouter.SWIPE_REBOUND_MS);
+            assertEquals(List.of("MOVE_FORWARD", "MOVE_BACKWARD"), bench.actions);
+        });
+        add("반동", "위→420ms→아래 도 진짜 스와이프", () -> {
+            Bench bench = new Bench();
+            bench.ringSwipe(true, 0);
+            bench.ringSwipe(false, GestureRouter.SWIPE_REBOUND_MS);
+            assertEquals(List.of("MOVE_BACKWARD", "MOVE_FORWARD"), bench.actions);
+        });
+        // 콤보 대기 중 반동이 와도 1탭은 살아 있어야 한다(먹은 탭을 잃지 않음).
+        add("반동", "콤보 대기 중 반동은 탭을 삼키지 않는다", () -> {
+            Bench bench = new Bench();
+            bench.settings.toggleComboEnabled();
+            bench.ringSwipe(false, 0);
+            bench.ringTap(300);
+            bench.ringSwipe(true, 100);            // 0 기준 400ms — 반동(콤보 후보였지만 버려짐)
+            assertEquals(List.of("MOVE_FORWARD", "WAIT", "NOTHING"), bench.actions);
             bench.advance(WINDOW);
-            assertEquals(List.of("WAIT", "SELECT"), bench.actions);
-            assertEquals(ToneGen.Cue.CONFIRM, bench.sounds.get(bench.sounds.size() - 1));
+            assertEquals("탭은 1터치로 확정", List.of("MOVE_FORWARD", "WAIT", "NOTHING", "SELECT"),
+                    bench.actions);
         });
-        add("UP만", "UP 만 온 스와이프도 이동", () -> {
+        // 반동을 세 번 연속 보내도 커서는 한 번만.
+        add("반동", "아래 뒤 위·아래·위 연속 반동", () -> {
             Bench bench = new Bench();
-            bench.key(null, "R08-1234", true, NEXT_KEY, true, false, 0);
-            assertEquals(List.of("MOVE_FORWARD"), bench.actions);
-            assertEquals(List.of(ToneGen.Cue.SWIPE_DOWN), bench.sounds);
+            bench.ringSwipe(false, 0);
+            bench.ringSwipe(true, 100);
+            bench.ringSwipe(false, 100);
+            bench.ringSwipe(true, 100);
+            assertEquals(List.of("MOVE_FORWARD", "NOTHING", "NOTHING", "NOTHING"), bench.actions);
+            assertEquals("커서는 한 번만", 1, bench.moveCount());
         });
-        add("UP만", "UP 만 온 BACK 은 뒤로", () -> {
+        // 반동이 지나간 뒤 같은 방향을 다시 쓰는 것은 막지 않는다.
+        add("반동", "반동 뒤 같은 방향 재입력은 통과", () -> {
             Bench bench = new Bench();
-            bench.key("R08-1234", "R08-1234", true, KeyEvent.KEYCODE_BACK, true, false, 0);
-            assertEquals(List.of("BACK"), bench.actions);
-            assertTrue("뒤로가기는 확인음을 내지 않는다", bench.sounds.isEmpty());
+            bench.ringSwipe(false, 0);
+            bench.ringSwipe(true, 80);             // 반동 — 버려짐
+            bench.ringSwipe(false, 500);           // 0 기준 580ms, 같은 방향·간격 충분
+            assertEquals(List.of("MOVE_FORWARD", "NOTHING", "MOVE_FORWARD"), bench.actions);
+            assertEquals(2, bench.moveCount());
         });
-        add("UP만", "UP 만 온 키도 2터치로 이어진다", () -> {
+        // 버려진 반동은 게이트 시각을 밀지 않는다 — 420ms 뒤 위는 통과.
+        add("반동", "버려진 반동은 게이트를 밀지 않는다", () -> {
             Bench bench = new Bench();
-            bench.key("R08-1234", "R08-1234", true, TAP_KEY, true, false, 0);
-            bench.now += 200;
-            bench.key("R08-1234", "R08-1234", true, TAP_KEY, true, false, 0);
-            bench.advance(WINDOW);
-            assertEquals(List.of("WAIT", "WAIT", "BACK"), bench.actions);
+            bench.ringSwipe(false, 0);
+            bench.ringSwipe(true, 100);
+            bench.ringSwipe(false, 200);
+            bench.ringSwipe(true, 120);            // 0 기준 420ms
+            assertEquals(List.of("MOVE_FORWARD", "NOTHING", "NOTHING", "MOVE_BACKWARD"),
+                    bench.actions);
         });
     }
 
-    // ------------------------------------------------------------ 3. 연속 터치와 타이머
+    // ------------------------------------------------------------ 3. 340ms 안 같은 방향 중복 스와이프 (15)
 
-    private void tapScenarios() {
-        long[] gaps = {150, 250, 350, 470};
-        for (long gap : gaps) {
-            add("터치", gap + "ms 간격 2터치", () -> {
+    private void duplicateSwipeScenarios() {
+        long[] downGaps = {20, 60, 100, 150, 200, 250, 300, 339};
+        for (long gap : downGaps) {
+            add("중복", "아래 스와이프 " + gap + "ms 뒤 또 아래", () -> {
+                Bench bench = new Bench();
+                bench.ringSwipe(false, 0);
+                bench.ringSwipe(false, gap);
+                // 60ms 안이면 키 중복 필터가, 60~339ms 면 라우터 게이트가 막는다 — 둘 다 커서는 한 칸.
+                assertEquals("한 칸만", "MOVE_FORWARD", bench.actions.get(0));
+                assertEquals(1, bench.moveCount());
+                assertEquals("소리도 한 번", 1, bench.sounds.size());
+            });
+        }
+        long[] upGaps = {20, 60, 100, 150, 200, 250, 339};
+        for (long gap : upGaps) {
+            add("중복", "위 스와이프 " + gap + "ms 뒤 또 위", () -> {
+                Bench bench = new Bench();
+                bench.ringSwipe(true, 0);
+                bench.ringSwipe(true, gap);
+                assertEquals("한 칸만", "MOVE_BACKWARD", bench.actions.get(0));
+                assertEquals(1, bench.moveCount());
+                assertEquals("소리도 한 번", 1, bench.sounds.size());
+            });
+        }
+    }
+
+    // ------------------------------------------------------------ 4. 75ms 바운스 · 60ms 키 중복 (15)
+
+    private void bounceScenarios() {
+        long[] insideBounce = {0, 10, 20, 30, 40, 50, 60, 70, 74};
+        for (long gap : insideBounce) {
+            add("바운스", gap + "ms 두 번째 탭은 같은 누름", () -> {
                 Bench bench = new Bench();
                 bench.ringTap(0);
                 bench.ringTap(gap);
                 bench.advance(WINDOW);
-                assertEquals("2터치 → 뒤로", List.of("WAIT", "WAIT", "BACK"), bench.actions);
-                assertEquals("틱·틱·띠릭", List.of(ToneGen.Cue.TAP, ToneGen.Cue.TAP,
-                        ToneGen.Cue.CONFIRM), bench.sounds);
+                assertEquals("1터치로 확정", "SELECT", bench.actions.get(bench.actions.size() - 1));
+                assertFalse("2터치(뒤로)로 세면 안 됨", bench.actions.contains("BACK"));
+                assertEquals("WAIT 는 한 번만", 1, countOf(bench.actions, "WAIT"));
+                assertEquals("먹은 소리도 한 번", 2, bench.sounds.size());
             });
         }
-        // 바운스 기준(35ms) 경계 — 그 아래는 같은 탭, 위는 새 탭.
-        add("터치", "30ms 간격은 같은 탭(바운스)으로 무시", () -> {
+        long[] realTaps = {75, 76, 90, 120, 150, 200};
+        for (long gap : realTaps) {
+            add("바운스", gap + "ms 는 진짜 2터치", () -> {
+                Bench bench = new Bench();
+                bench.ringTap(0);
+                bench.ringTap(gap);
+                bench.advance(WINDOW);
+                assertEquals(List.of("WAIT", "WAIT", "BACK"), bench.actions);
+                assertEquals(List.of(ToneGen.Cue.TAP, ToneGen.Cue.TAP, ToneGen.Cue.CONFIRM),
+                        bench.sounds);
+            });
+        }
+    }
+
+    // ------------------------------------------------------------ 5. 1~4터치·콤보·홀드·절전·앱 앞뒤 (25)
+
+    private void tapScenarios() {
+        add("터치", "1터치 → 선택", () -> {
             Bench bench = new Bench();
             bench.ringTap(0);
-            bench.ringTap(30);
             bench.advance(WINDOW);
-            assertEquals(List.of("WAIT", "NOTHING", "SELECT"), bench.actions);
-            assertEquals("중복 입력에는 소리를 내지 않는다", 2, bench.sounds.size());
+            assertEquals(List.of("WAIT", "SELECT"), bench.actions);
+            assertEquals(List.of(ToneGen.Cue.TAP, ToneGen.Cue.CONFIRM), bench.sounds);
         });
-        add("터치", "34ms(바운스 한계 안쪽)도 무시", () -> {
-            Bench bench = new Bench();
-            bench.ringTap(0);
-            bench.ringTap(TapCore.BOUNCE_MS - 1);
-            bench.advance(WINDOW);
-            assertEquals(List.of("WAIT", "NOTHING", "SELECT"), bench.actions);
-        });
-        add("터치", "36ms(바운스 바로 바깥)는 2터치", () -> {
-            Bench bench = new Bench();
-            bench.ringTap(0);
-            bench.ringTap(TapCore.BOUNCE_MS + 1);
-            bench.advance(WINDOW);
-            assertEquals(List.of("WAIT", "WAIT", "BACK"), bench.actions);
-        });
-        add("터치", "50ms 간격은 바운스가 아니라 2터치", () -> {
-            Bench bench = new Bench();
-            bench.ringTap(0);
-            bench.ringTap(50);
-            bench.advance(WINDOW);
-            assertEquals(List.of("WAIT", "WAIT", "BACK"), bench.actions);
-        });
+        for (long gap : new long[]{150, 250, 350, 470}) {
+            add("터치", gap + "ms 간격 2터치 → 뒤로", () -> {
+                Bench bench = new Bench();
+                bench.ringTap(0);
+                bench.ringTap(gap);
+                bench.advance(WINDOW);
+                assertEquals(List.of("WAIT", "WAIT", "BACK"), bench.actions);
+            });
+        }
         add("터치", "3터치(250ms 간격) → 프롬프트", () -> {
             Bench bench = new Bench();
             bench.ringTap(0);
@@ -378,10 +519,26 @@ public class StressSimulationTest {
             bench.ringTap(300);
             assertEquals(List.of("WAIT", "WAIT", "WAIT", "PHOTO"), bench.actions);
         });
+        add("터치", "4터치(100ms 간격)도 4터치", () -> {
+            Bench bench = new Bench();
+            bench.ringTap(0);
+            bench.ringTap(100);
+            bench.ringTap(100);
+            bench.ringTap(100);
+            assertEquals(List.of("WAIT", "WAIT", "WAIT", "PHOTO"), bench.actions);
+        });
+        add("터치", "380ms 간격 3연타 → 프롬프트", () -> {
+            Bench bench = new Bench();
+            bench.ringTap(0);
+            bench.ringTap(380);
+            bench.ringTap(380);
+            bench.advance(WINDOW);
+            assertEquals(List.of("WAIT", "WAIT", "WAIT", "PROMPT"), bench.actions);
+        });
         add("터치", "500ms 넘게 떨어지면 각각 1터치", () -> {
             Bench bench = new Bench();
             bench.ringTap(0);
-            bench.advance(520);     // 첫 탭 확정
+            bench.advance(520);
             bench.ringTap(0);
             bench.advance(520);
             assertEquals(List.of("WAIT", "SELECT", "WAIT", "SELECT"), bench.actions);
@@ -417,57 +574,66 @@ public class StressSimulationTest {
             bench.ringTap(0);
             assertEquals("새 시퀀스", 1, bench.router.pendingTaps());
         });
-    }
-
-    // ------------------------------------------------------------ 4. 스와이프·콤보·홀드·절전
-
-    private void gestureScenarios() {
-        add("제스처", "위 스와이프 → 이전 항목(높은 톡)", () -> {
-            Bench bench = new Bench();
-            bench.ringSwipe(true, 0);
-            assertEquals(List.of("MOVE_BACKWARD"), bench.actions);
-            assertEquals(List.of(ToneGen.Cue.SWIPE_UP), bench.sounds);
-        });
-        add("제스처", "아래 스와이프 → 다음 항목(낮은 톡)", () -> {
-            Bench bench = new Bench();
-            bench.ringSwipe(false, 0);
-            assertEquals(List.of("MOVE_FORWARD"), bench.actions);
-            assertEquals(List.of(ToneGen.Cue.SWIPE_DOWN), bench.sounds);
-        });
-        add("제스처", "콤보(1탭+위)는 볼륨 올리기와 확정음", () -> {
+        // 콤보
+        add("터치", "콤보(1탭+위)는 볼륨 올리기와 확정음", () -> {
             Bench bench = new Bench();
             bench.settings.toggleComboEnabled();
             bench.ringTap(0);
             bench.ringSwipe(true, 150);
             assertEquals(List.of("WAIT", "COMBO:VOLUME_UP"), bench.actions);
-            assertEquals("콤보는 확정음 하나", List.of(ToneGen.Cue.TAP, ToneGen.Cue.CONFIRM), bench.sounds);
+            assertEquals(List.of(ToneGen.Cue.TAP, ToneGen.Cue.CONFIRM), bench.sounds);
         });
-        add("제스처", "콤보 끄면 1탭+위는 각각 동작", () -> {
+        add("터치", "콤보(1탭+아래)는 볼륨 내리기", () -> {
+            Bench bench = new Bench();
+            bench.settings.toggleComboEnabled();
+            bench.ringTap(0);
+            bench.ringSwipe(false, 150);
+            assertEquals(List.of("WAIT", "COMBO:VOLUME_DOWN"), bench.actions);
+        });
+        add("터치", "콤보 끄면 1탭+위는 각각 동작", () -> {
             Bench bench = new Bench();
             bench.ringTap(0);
             bench.ringSwipe(true, 150);
             assertEquals("콤보가 아니라 이동", List.of("WAIT", "MOVE_BACKWARD"), bench.actions);
             assertEquals(List.of(ToneGen.Cue.TAP, ToneGen.Cue.SWIPE_UP), bench.sounds);
         });
-        add("제스처", "520ms 홀드 → 화면 가리기(확정음)", () -> {
+        // 홀드
+        add("터치", "520ms 홀드 → 화면 가리기(확정음)", () -> {
             Bench bench = new Bench();
             bench.ringHold(0);
             assertEquals(List.of("HOLD:HIDE_SCREEN"), bench.actions);
             assertEquals(List.of(ToneGen.Cue.CONFIRM), bench.sounds);
         });
-        add("제스처", "519ms 는 홀드가 아니라 탭", () -> {
+        add("터치", "519ms 는 홀드가 아니라 탭", () -> {
             Bench bench = new Bench();
-            bench.key("R08-1234", "R08-1234", true, TAP_KEY, true, true, KeyGesture.HOLD_MS - 1);
+            bench.key(RING, RING, true, TAP_KEY, true, true, KeyGesture.HOLD_MS - 1, 0);
             assertEquals(List.of("WAIT"), bench.actions);
         });
-        add("제스처", "절전 모드 → 차단음 '뚜'", () -> {
+        add("터치", "홀드 끄면 길게 눌러도 탭", () -> {
+            Bench bench = new Bench();
+            bench.settings.toggleHoldEnabled();
+            bench.ringHold(0);
+            assertEquals(List.of("WAIT"), bench.actions);
+            bench.advance(WINDOW);
+            assertEquals(List.of("WAIT", "SELECT"), bench.actions);
+        });
+        add("터치", "홀드 액션이 없으면 탭으로 되돌림", () -> {
+            Bench bench = new Bench();
+            while (bench.settings.holdAction() != com.balni.r08ring.core.HoldAction.NONE) {
+                bench.settings.cycleHoldAction();
+            }
+            bench.ringHold(0);
+            assertEquals(List.of("WAIT"), bench.actions);
+        });
+        // 절전
+        add("터치", "절전 모드 → 차단음 '뚜'", () -> {
             Bench bench = new Bench();
             bench.settings.setAlwaysActive(false);
             bench.ringTap(0);
             assertEquals(List.of("BLOCKED"), bench.actions);
             assertEquals(List.of(ToneGen.Cue.BLOCKED), bench.sounds);
         });
-        add("제스처", "절전에서 스와이프·홀드도 차단", () -> {
+        add("터치", "절전에서 스와이프·홀드도 차단", () -> {
             Bench bench = new Bench();
             bench.settings.setAlwaysActive(false);
             bench.ringSwipe(false, 0);
@@ -475,7 +641,7 @@ public class StressSimulationTest {
             assertEquals(List.of("BLOCKED", "BLOCKED"), bench.actions);
             assertEquals(List.of(ToneGen.Cue.BLOCKED, ToneGen.Cue.BLOCKED), bench.sounds);
         });
-        add("제스처", "절전에서 돌아오면 다시 동작", () -> {
+        add("터치", "절전에서 돌아오면 다시 동작", () -> {
             Bench bench = new Bench();
             bench.settings.setAlwaysActive(false);
             bench.ringTap(0);
@@ -484,35 +650,8 @@ public class StressSimulationTest {
             bench.advance(WINDOW);
             assertEquals(List.of("BLOCKED", "WAIT", "SELECT"), bench.actions);
         });
-        add("제스처", "홀드 끄면 길게 눌러도 탭", () -> {
-            Bench bench = new Bench();
-            bench.settings.toggleHoldEnabled();
-            bench.ringHold(0);
-            assertEquals(List.of("WAIT"), bench.actions);
-            bench.advance(WINDOW);
-            assertEquals(List.of("WAIT", "SELECT"), bench.actions);
-        });
-    }
-
-    // ------------------------------------------------------------ 5. 앱 안/밖 24시간
-
-    private void presenceScenarios() {
-        add("앱앞뒤", "앱이 앞에 있어도 반지 탭 동작", () -> {
-            Bench bench = new Bench();
-            bench.presence.setMainForeground(true);
-            bench.ringTap(0);
-            bench.advance(WINDOW);
-            assertEquals(List.of("WAIT", "SELECT"), bench.actions);
-        });
-        add("앱앞뒤", "앱을 나가도 같은 규칙으로 동작", () -> {
-            Bench bench = new Bench();
-            bench.presence.setMainForeground(false);
-            bench.ringTap(0);
-            bench.advance(WINDOW);
-            assertEquals(List.of("WAIT", "SELECT"), bench.actions);
-            assertEquals(List.of(ToneGen.Cue.TAP, ToneGen.Cue.CONFIRM), bench.sounds);
-        });
-        add("앱앞뒤", "앞/뒤를 오가도 결과가 같다", () -> {
+        // 앱 앞뒤
+        add("터치", "앱 앞/뒤를 오가도 결과가 같다", () -> {
             Bench inside = new Bench();
             inside.presence.setMainForeground(true);
             Bench outside = new Bench();
@@ -529,7 +668,7 @@ public class StressSimulationTest {
             assertEquals(List.of("WAIT", "WAIT", "BACK", "MOVE_FORWARD", "HOLD:HIDE_SCREEN"),
                     inside.actions);
         });
-        add("앱앞뒤", "앱을 나가면 접근성 서비스가 이어받는다", () -> {
+        add("터치", "앱을 나가면 접근성 서비스가 이어받는다", () -> {
             Bench bench = new Bench();
             bench.presence.setMainForeground(true);
             bench.ringTap(0);
@@ -538,17 +677,167 @@ public class StressSimulationTest {
             bench.advance(WINDOW);
             assertEquals("2터치가 그대로 이어진다", List.of("WAIT", "WAIT", "BACK"), bench.actions);
         });
-        add("앱앞뒤", "앱으로 돌아와도 타이머가 살아 있다", () -> {
+        // DOWN 없이 UP 만
+        add("터치", "DOWN 없이 UP 만 온 탭도 1터치", () -> {
             Bench bench = new Bench();
-            bench.presence.setMainForeground(false);
-            bench.ringTap(0);
-            bench.presence.setMainForeground(true);
+            bench.key(RING, RING, true, TAP_KEY, true, false, 0, 0);
             bench.advance(WINDOW);
             assertEquals(List.of("WAIT", "SELECT"), bench.actions);
         });
+        add("터치", "DOWN 없이 UP 만 온 스와이프도 이동", () -> {
+            Bench bench = new Bench();
+            bench.key(null, RING, true, NEXT_KEY, true, false, 0, 0);
+            assertEquals(List.of("MOVE_FORWARD"), bench.actions);
+            assertEquals(List.of(ToneGen.Cue.SWIPE_DOWN), bench.sounds);
+        });
     }
 
-    // ------------------------------------------------------------ 6. 배터리
+    // ------------------------------------------------------------ 6. 부드러운 확인음 파형 (16)
+
+    private void toneScenarios() {
+        add("파형", "TAP 580Hz·28ms", () -> {
+            assertEquals(580, ToneGen.Cue.TAP.frequencies()[0]);
+            assertEquals(28, ToneGen.Cue.TAP.durationMs());
+        });
+        add("파형", "SWIPE_UP 660Hz·24ms", () -> {
+            assertEquals(660, ToneGen.Cue.SWIPE_UP.frequencies()[0]);
+            assertEquals(24, ToneGen.Cue.SWIPE_UP.durationMs());
+        });
+        add("파형", "SWIPE_DOWN 480Hz·24ms", () -> {
+            assertEquals(480, ToneGen.Cue.SWIPE_DOWN.frequencies()[0]);
+            assertEquals(24, ToneGen.Cue.SWIPE_DOWN.durationMs());
+        });
+        add("파형", "CONFIRM 520→660Hz 두 음·52ms", () -> {
+            assertEquals(2, ToneGen.Cue.CONFIRM.frequencies().length);
+            assertEquals(520, ToneGen.Cue.CONFIRM.frequencies()[0]);
+            assertEquals(660, ToneGen.Cue.CONFIRM.frequencies()[1]);
+            assertEquals(52, ToneGen.Cue.CONFIRM.durationMs());
+        });
+        add("파형", "BLOCKED 260Hz·45ms", () -> {
+            assertEquals(260, ToneGen.Cue.BLOCKED.frequencies()[0]);
+            assertEquals(45, ToneGen.Cue.BLOCKED.durationMs());
+        });
+        add("파형", "진폭이 부드러운 값(0.20~0.25)인가", () -> {
+            assertEquals(0.24, ToneGen.Cue.TAP.amplitude(), 0.0001);
+            assertEquals(0.22, ToneGen.Cue.SWIPE_UP.amplitude(), 0.0001);
+            assertEquals(0.22, ToneGen.Cue.SWIPE_DOWN.amplitude(), 0.0001);
+            assertEquals(0.25, ToneGen.Cue.CONFIRM.amplitude(), 0.0001);
+            assertEquals(0.20, ToneGen.Cue.BLOCKED.amplitude(), 0.0001);
+        });
+        add("파형", "8ms 코사인 페이드 샘플 수", () ->
+                assertEquals(Math.round(ToneGen.FADE_MS * ToneGen.SAMPLE_RATE / 1000.0),
+                        ToneGen.fadeSamples(ToneGen.SAMPLE_RATE, ToneGen.Cue.TAP.sampleCount())));
+        add("파형", "페이드 첫 구간이 조용하다(딱딱한 틱 없음)", () -> {
+            short[] pcm = ToneGen.render(ToneGen.Cue.TAP);
+            int fade = ToneGen.fadeSamples(ToneGen.SAMPLE_RATE, pcm.length);
+            int plateau = peakOf(pcm, fade, pcm.length - 2 * fade);
+            assertTrue("첫 2ms 가 너무 큼", peakOf(pcm, 0, fade / 4) <= plateau * 0.25);
+        });
+        add("파형", "시작·끝이 정확히 0(클릭 노이즈 없음)", () -> {
+            for (ToneGen.Cue cue : ToneGen.Cue.values()) {
+                short[] pcm = ToneGen.render(cue);
+                assertEquals(cue + " 시작", 0, Math.abs(pcm[0]));
+                assertEquals(cue + " 끝", 0, Math.abs(pcm[pcm.length - 1]));
+            }
+        });
+        add("파형", "가운데 진폭이 정확하다", () -> {
+            short[] pcm = ToneGen.render(ToneGen.Cue.SWIPE_UP);
+            int fade = ToneGen.fadeSamples(ToneGen.SAMPLE_RATE, pcm.length);
+            int expected = (int) Math.round(ToneGen.Cue.SWIPE_UP.amplitude() * Short.MAX_VALUE);
+            assertEquals(expected, peakOf(pcm, fade, pcm.length - 2 * fade), Math.max(2, expected / 50));
+        });
+        add("파형", "클리핑이 없다", () -> {
+            for (ToneGen.Cue cue : ToneGen.Cue.values()) {
+                int peak = peakOf(ToneGen.render(cue), 0, cue.sampleCount());
+                assertTrue(cue + " 클리핑: " + peak, peak < Short.MAX_VALUE * 0.3);
+            }
+        });
+        add("파형", "RMS 가 진폭에 맞는다(무음 아님)", () -> {
+            for (ToneGen.Cue cue : ToneGen.Cue.values()) {
+                short[] pcm = ToneGen.render(cue);
+                double ratio = rmsOf(pcm) / (cue.amplitude() * Short.MAX_VALUE);
+                // 페이드(양끝 8ms)가 에너지를 덜어 내 순수 사인(0.707)보다 낮다 — 0.5~0.7.
+                assertTrue(cue + " RMS 비율 " + ratio, ratio > 0.5 && ratio < 0.7);
+            }
+        });
+        add("파형", "피크/RMS 가 사인파답다(고조파 없음)", () -> {
+            for (ToneGen.Cue cue : ToneGen.Cue.values()) {
+                short[] pcm = ToneGen.render(cue);
+                double crest = peakOf(pcm, 0, pcm.length) / rmsOf(pcm);
+                // 순수 사인은 1.41, 양끝 페이드가 들어가면 1.6~1.9 — 2.0 을 넘으면 고조파·클리핑.
+                assertTrue(cue + " crest=" + crest, crest > 1.4 && crest < 2.0);
+            }
+        });
+        add("파형", "다섯 소리가 서로 다르다", () -> {
+            assertEquals(5, ToneGen.Cue.values().length);
+            for (ToneGen.Cue a : ToneGen.Cue.values()) {
+                for (ToneGen.Cue b : ToneGen.Cue.values()) {
+                    if (a != b) {
+                        assertFalse("같은 소리", java.util.Arrays.equals(ToneGen.render(a), ToneGen.render(b)));
+                    }
+                }
+            }
+        });
+        add("파형", "확정음은 올라가는 두 음", () -> {
+            int[] freqs = ToneGen.Cue.CONFIRM.frequencies();
+            assertTrue(freqs[1] > freqs[0]);
+            assertTrue(ToneGen.Cue.CONFIRM.segmentStart(1) > 0);
+        });
+        add("파형", "8kHz 낮은 샘플레이트에서도 길이가 맞다", () -> {
+            short[] pcm = ToneGen.render(ToneGen.Cue.TAP, 8_000, 0.5);
+            assertEquals(Math.round(28 * 8_000 / 1000.0), pcm.length, 1);
+        });
+        add("파형", "모든 소리가 15~52ms 로 짧다", () -> {
+            for (ToneGen.Cue cue : ToneGen.Cue.values()) {
+                assertTrue(cue + " 길이", cue.durationMs() >= 15 && cue.durationMs() <= 52);
+            }
+        });
+    }
+
+    // ------------------------------------------------------------ 7. 키 중복 필터 단위 (6)
+
+    private void debounceScenarios() {
+        add("키중복", "UP 직후 60ms 안 같은 키 DOWN 은 중복", () -> {
+            KeyDebounce debounce = new KeyDebounce();
+            assertFalse(debounce.reject(TAP_KEY, false, 0));
+            assertFalse(debounce.reject(TAP_KEY, true, 0));
+            assertTrue("60ms 안 같은 키 DOWN", debounce.reject(TAP_KEY, false, 30));
+            assertTrue(debounce.reject(TAP_KEY, true, 40));
+        });
+        add("키중복", "60ms 가 지나면 새 누름", () -> {
+            KeyDebounce debounce = new KeyDebounce();
+            debounce.reject(TAP_KEY, false, 0);
+            debounce.reject(TAP_KEY, true, 0);
+            assertFalse(debounce.reject(TAP_KEY, false, KeyDebounce.SAME_KEY_MS));
+        });
+        add("키중복", "다른 키는 영향 없음", () -> {
+            KeyDebounce debounce = new KeyDebounce();
+            debounce.reject(TAP_KEY, false, 0);
+            debounce.reject(TAP_KEY, true, 0);
+            assertFalse(debounce.reject(NEXT_KEY, false, 10));
+        });
+        add("키중복", "UP 없이 같은 DOWN 두 번은 두 번째를 버린다", () -> {
+            KeyDebounce debounce = new KeyDebounce();
+            assertFalse(debounce.reject(TAP_KEY, false, 0));
+            assertTrue(debounce.reject(TAP_KEY, false, 5));
+        });
+        add("키중복", "reset 뒤에는 바로 받는다", () -> {
+            KeyDebounce debounce = new KeyDebounce();
+            debounce.reject(TAP_KEY, false, 0);
+            debounce.reject(TAP_KEY, true, 0);
+            assertTrue(debounce.reject(TAP_KEY, false, 10));
+            debounce.reset();
+            assertFalse(debounce.reject(TAP_KEY, false, 20));
+        });
+        add("키중복", "시각이 뒤로 가도 예외 없이 동작", () -> {
+            KeyDebounce debounce = new KeyDebounce();
+            debounce.reject(TAP_KEY, false, 1_000);
+            debounce.reject(TAP_KEY, true, 1_000);
+            assertFalse("음수 간격은 중복으로 보지 않는다", debounce.reject(TAP_KEY, false, 900));
+        });
+    }
+
+    // ------------------------------------------------------------ 8. 배터리 (7)
 
     private void batteryScenarios() {
         add("배터리", "값이 없으면 2초 뒤 한 번 더 묻는다", () -> {
@@ -560,101 +849,40 @@ public class StressSimulationTest {
             assertEquals(-1L, BatteryPlan.retryDelayMs(82));
         });
         add("배터리", "즉시 수신 — 재요청 0회", () -> {
-            int requests = 1;
-            int last = -1;
-            last = 82;                       // 0.5초 뒤 응답
-            assertFalse("값이 왔으면 재요청 없음", BatteryPlan.shouldRetry(last));
-            assertEquals(1, requests);
+            int last = 82;
+            assertFalse(BatteryPlan.shouldRetry(last));
             assertEquals("반지 82%", BatteryText.label(last, false));
         });
-        add("배터리", "2초 지연 수신 — 재요청 1회 뒤 값", () -> {
-            int requests = 1;
-            int last = -1;
-            long at = 0;
-            while (at < BatteryPlan.RETRY_MS && last < 0) {
-                at += 100;
-            }
-            if (BatteryPlan.shouldRetry(last)) {
-                requests++;                  // 2초 뒤 한 번 더 요청
-                last = 76;                   // 그 요청에 응답
-            }
-            assertEquals(2, requests);
-            assertEquals("반지 76%", BatteryText.label(last, false));
-            assertFalse(BatteryPlan.shouldRetry(last));
-        });
         add("배터리", "끝내 응답이 없으면 --% 로 남는다", () -> {
-            int last = -1;
-            assertEquals(BatteryText.UNKNOWN, BatteryText.label(last, false));
+            assertEquals(BatteryText.UNKNOWN, BatteryText.label(-1, false));
             assertTrue("다음 주기(3분)에 다시 묻는다", BatteryPlan.POLL_MS > BatteryPlan.RETRY_MS);
         });
         add("배터리", "충전 중 표기와 알림 꼬리표", () -> {
             assertEquals("충전 82%", BatteryText.label(82, true));
             assertEquals(" · 충전 82%", BatteryText.suffix(82, true));
             assertEquals(" · 반지 82%", BatteryText.suffix(82, false));
-            assertTrue(BatteryText.suffix(-1, false).contains("--%"));
         });
+        add("배터리", "값이 없을 때 꼬리표", () ->
+                assertTrue(BatteryText.suffix(-1, false).contains("--%")));
         add("배터리", "100%·0% 경계와 범위 밖 값", () -> {
             assertEquals("반지 100%", BatteryText.label(100, false));
             assertEquals("반지 0%", BatteryText.label(0, false));
             assertEquals(BatteryText.UNKNOWN, BatteryText.label(101, false));
-            assertTrue(BatteryPlan.shouldRetry(200));
-        });
-    }
-
-    // ------------------------------------------------------------ 7. 확인음 파형
-
-    private void toneScenarios() {
-        for (ToneGen.Cue cue : ToneGen.Cue.values()) {
-            add("파형", cue + " 길이·클리핑·무음 없음", () -> {
-                short[] pcm = ToneGen.render(cue);
-                assertEquals("샘플 수", cue.sampleCount(), pcm.length);
-                assertTrue("길이", cue.durationMs() >= 15 && cue.durationMs() <= 60);
-                int peak = 0;
-                long energy = 0;
-                for (short sample : pcm) {
-                    peak = Math.max(peak, Math.abs(sample));
-                    energy += (long) sample * sample;
-                }
-                assertTrue("클리핑 없음", peak < Short.MAX_VALUE);
-                assertTrue("들릴 만큼 큼", peak > Short.MAX_VALUE * 0.4);
-                int rms = (int) Math.sqrt(energy / (double) pcm.length);
-                assertTrue("무음 아님(rms=" + rms + ")", rms > Short.MAX_VALUE * 0.2);
-            });
-        }
-        add("파형", "다섯 소리가 서로 다른가", () -> {
-            assertEquals(5, ToneGen.Cue.values().length);
-            for (ToneGen.Cue a : ToneGen.Cue.values()) {
-                for (ToneGen.Cue b : ToneGen.Cue.values()) {
-                    if (a != b) {
-                        assertFalse("같은 소리", java.util.Arrays.equals(ToneGen.render(a), ToneGen.render(b)));
-                    }
-                }
-            }
-        });
-        add("파형", "확정음은 두 음이 이어진다", () -> {
-            assertEquals(2, ToneGen.Cue.CONFIRM.segmentMs().length);
-            int split = ToneGen.Cue.CONFIRM.segmentStart(1);
-            assertTrue(split > 0 && split < ToneGen.Cue.CONFIRM.sampleCount());
-        });
-        add("파형", "절전 차단음은 가장 낮고 길다", () -> {
-            int blocked = ToneGen.Cue.BLOCKED.frequencies()[0];
-            for (ToneGen.Cue cue : ToneGen.Cue.values()) {
-                assertTrue(cue + " 보다 낮아야", blocked <= cue.frequencies()[0]);
-            }
         });
     }
 
     // ------------------------------------------------------------ 실행
 
     @Test
-    public void moreThanFiftyScenariosRunWithoutASingleFailure() {
+    public void moreThanOneHundredTwentyScenariosRunWithoutASingleFailure() {
         deviceScenarios();
-        upOnlyScenarios();
+        reboundScenarios();
+        duplicateSwipeScenarios();
+        bounceScenarios();
         tapScenarios();
-        gestureScenarios();
-        presenceScenarios();
-        batteryScenarios();
         toneScenarios();
+        debounceScenarios();
+        batteryScenarios();
 
         StringBuilder report = new StringBuilder();
         String currentGroup = "";
@@ -677,8 +905,55 @@ public class StressSimulationTest {
         System.out.println("[스트레스 시뮬레이션] 시나리오 " + runs.size()
                 + "개, 실패 " + failures.size() + "개" + report);
 
-        assertTrue("시나리오가 50개 이상이어야 함: " + runs.size(), runs.size() >= 50);
+        assertTrue("시나리오가 120개 이상이어야 함: " + runs.size(), runs.size() >= 120);
         assertTrue("실패한 시나리오:\n" + String.join("\n", failures), failures.isEmpty());
+    }
+
+    /**
+     * 무작위 스트림 검사 — 사람이 짜 둔 시나리오가 놓치는 조합(간격 37ms, 41ms …)까지 훑는다.
+     *
+     * <p>지켜야 할 성질은 하나다. <b>커서가 두 번 움직인 간격은 언제나 340ms 이상</b>이다
+     * (같은 방향은 340ms, 반대 방향은 420ms 로 막으므로). 이 성질이 깨지면 사용자가 말한
+     * "와리가리"·"두 칸씩" 이 그대로 재현된 것이다. 씨앗을 고정해 결과가 늘 같다.</p>
+     */
+    @Test
+    public void fuzzRandomStreamsNeverMoveTheCursorTwiceWithin340ms() {
+        java.util.Random random = new java.util.Random(20261217L);
+        int streams = 200;
+        int eventsPerStream = 40;
+        int moves = 0;
+        int taps = 0;
+        int holds = 0;
+        for (int stream = 0; stream < streams; stream++) {
+            Bench bench = new Bench();
+            for (int event = 0; event < eventsPerStream; event++) {
+                long gap = random.nextInt(500);
+                int kind = random.nextInt(10);
+                if (kind < 5) {
+                    bench.ringTap(gap);
+                    taps++;
+                } else if (kind < 9) {
+                    bench.ringSwipe(random.nextBoolean(), gap);
+                } else {
+                    bench.ringHold(gap);
+                    holds++;
+                }
+            }
+            bench.advance(WINDOW);
+            moves += bench.moveTimes.size();
+            for (int i = 1; i < bench.moveTimes.size(); i++) {
+                long between = bench.moveTimes.get(i) - bench.moveTimes.get(i - 1);
+                assertTrue("stream " + stream + " 에서 " + between + "ms 만에 두 칸 움직임",
+                        between >= GestureRouter.SWIPE_REPEAT_MS);
+            }
+            // 소리는 결과에서만 나온다 — MOVE 마다 정확히 한 번.
+            assertEquals("움직임 수와 스와이프 소리 수", bench.moveCount(),
+                    countOf(bench.sounds, ToneGen.Cue.SWIPE_UP) + countOf(bench.sounds, ToneGen.Cue.SWIPE_DOWN));
+        }
+        assertTrue("무작위 입력 " + (streams * eventsPerStream) + "개에서 움직임이 한 번도 없으면 검사가 무의미",
+                moves > streams);
+        System.out.println("[무작위 스트림] 스트림 " + streams + "개 · 입력 " + (streams * eventsPerStream)
+                + "개(탭 " + taps + "·홀드 " + holds + ") · 커서 이동 " + moves + "회 · 340ms 위반 0회");
     }
 
     /** 시뮬레이터 자체가 앱과 같은 규칙을 쓰는지(빈 껍데기가 아닌지) 확인한다. */
@@ -691,6 +966,9 @@ public class StressSimulationTest {
         assertNull(SoundPlan.forKind(GestureRouter.Kind.NOTHING));
         assertEquals(520L, KeyGesture.HOLD_MS);
         assertEquals(480L, TapCore.DEFAULT_WINDOW_MS);
-        assertEquals(35L, TapCore.BOUNCE_MS);
+        assertEquals("1.6 바운스 75ms", 75L, TapCore.BOUNCE_MS);
+        assertEquals("1.6 스와이프 중복 340ms", 340L, GestureRouter.SWIPE_REPEAT_MS);
+        assertEquals("1.6 반동 차단 420ms", 420L, GestureRouter.SWIPE_REBOUND_MS);
+        assertEquals("1.6 키 중복 60ms", 60L, KeyDebounce.SAME_KEY_MS);
     }
 }

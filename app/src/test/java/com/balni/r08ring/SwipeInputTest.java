@@ -41,7 +41,17 @@ public class SwipeInputTest {
         assertEquals(SwipeInput.NONE, input.move(200f, 260f));
         assertEquals(SwipeInput.TAP, input.up(200f, 262f));
         assertFalse(input.swiped());
-        assertTrue(SwipeInput.THRESHOLD_PX == 56f);
+        assertTrue(SwipeInput.THRESHOLD_PX == 72f);
+    }
+
+    /** 1.6 — 손가락을 얹었다 떼는 60~70px 움직임도 스와이프로 새지 않는다. */
+    @Test
+    public void restingFingerWobbleOf70pxStillCountsAsTap() {
+        SwipeInput input = new SwipeInput();
+        input.down(200f, 300f);
+        assertEquals(SwipeInput.NONE, input.move(200f, 232f));   // 68px
+        assertEquals(SwipeInput.TAP, input.up(200f, 230f));     // 70px
+        assertFalse(input.swiped());
     }
 
     @Test
@@ -73,8 +83,10 @@ public class SwipeInputTest {
     public void releasingAfterAFastFlickStillMovesOnce() {
         SwipeInput input = new SwipeInput();
         input.down(200f, 320f);
-        // MOVE 없이 UP 만 와도 움직임이 크면 스와이프다.
-        assertEquals(SwipeInput.BACKWARD, input.up(200f, 380f));
+        // MOVE 없이 UP 만 와도 움직임이 크면 스와이프다(1.6 임계 72px — 60px 은 탭).
+        assertEquals(SwipeInput.TAP, input.up(200f, 380f));
+        input.down(200f, 320f);
+        assertEquals(SwipeInput.BACKWARD, input.up(200f, 420f));
         assertFalse(input.swiped());
     }
 

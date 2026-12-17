@@ -13,8 +13,15 @@ package com.balni.r08ring.input;
  */
 public final class SwipeInput {
 
-    /** 이만큼 움직이면 스와이프로 본다(px). 미세한 손가락 떨림에 반응하지 않도록 넉넉히 둔다. */
-    public static final float THRESHOLD_PX = 56f;
+    /**
+     * 이만큼 움직이면 스와이프로 본다(px). 미세한 손가락 떨림에 반응하지 않도록 넉넉히 둔다.
+     *
+     * <p>1.6 에서 56 → 72px 로 높였습니다. 사용자 보고 "터치와 스크롤 더 개선해" — 안경 다리
+     * 터치패드에 손가락을 살짝 얹었다 떼는 것만으로도 60px 안팎이 움직여, 누르려던 것이
+     * 스와이프(와리가리)로 처리됐습니다. 72px 은 얹었다 떼는 움직임보다 크고 한 번 쓸기보다는
+     * 작은 값입니다.</p>
+     */
+    public static final float THRESHOLD_PX = 72f;
 
     public static final int NONE = 0;
     /** 다음 항목으로. */

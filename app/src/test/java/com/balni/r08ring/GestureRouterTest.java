@@ -86,9 +86,9 @@ public class GestureRouterTest {
         assertEquals(GestureRouter.Kind.COMBO_UP, up.kind);
         assertEquals(0, router.pendingTaps());
         s.setAction(1, com.balni.r08ring.core.RingAction.PHOTO);
-        // 콤보 뒤의 스와이프는 곧바로 이동
-        assertEquals(GestureRouter.Kind.MOVE_FORWARD, router.onSwipe(400, false).kind);
-        assertEquals(GestureRouter.Kind.MOVE_BACKWARD, router.onSwipe(600, true).kind);
+        // 콤보 뒤의 스와이프는 곧바로 이동 — 다만 1.6 반동 게이트(반대 방향 420ms) 밖에서.
+        assertEquals(GestureRouter.Kind.MOVE_FORWARD, router.onSwipe(700, false).kind);
+        assertEquals(GestureRouter.Kind.MOVE_BACKWARD, router.onSwipe(1200, true).kind);
     }
 
     @Test
@@ -121,5 +121,62 @@ public class GestureRouterTest {
         GestureRouter router = new GestureRouter(s);
         assertEquals(GestureRouter.Kind.WAIT, router.onHold(0).kind);
         assertTrue(router.pendingTaps() == 1);
+    }
+
+    // ------------------------------------------------ 1.6 스와이프 안정화 게이트
+
+    @Test
+    public void sameDirectionSwipeWithin340msIsIgnored() {
+        GestureRouter router = new GestureRouter(settings());
+        assertEquals(GestureRouter.Kind.MOVE_FORWARD, router.onSwipe(0, false).kind);
+        assertEquals(GestureRouter.Kind.NOTHING, router.onSwipe(120, false).kind);
+        assertEquals(GestureRouter.Kind.NOTHING, router.onSwipe(339, false).kind);
+        assertEquals("340ms 가 지나면 새 쓸기", GestureRouter.Kind.MOVE_FORWARD,
+                router.onSwipe(340, false).kind);
+    }
+
+    @Test
+    public void oppositeDirectionReboundWithin420msIsIgnored() {
+        GestureRouter router = new GestureRouter(settings());
+        assertEquals(GestureRouter.Kind.MOVE_FORWARD, router.onSwipe(0, false).kind);
+        assertEquals(GestureRouter.Kind.NOTHING, router.onSwipe(80, true).kind);
+        assertEquals(GestureRouter.Kind.NOTHING, router.onSwipe(419, true).kind);
+        assertEquals("420ms 가 지나면 진짜 반대 스와이프", GestureRouter.Kind.MOVE_BACKWARD,
+                router.onSwipe(420, true).kind);
+    }
+
+    @Test
+    public void droppedSwipeDoesNotMoveTheGate() {
+        GestureRouter router = new GestureRouter(settings());
+        router.onSwipe(0, false);
+        router.onSwipe(100, false);          // 버려짐 — 기준 시각을 밀지 않는다
+        router.onSwipe(200, false);          // 여전히 0 기준 340ms 안
+        assertEquals(GestureRouter.Kind.MOVE_FORWARD, router.onSwipe(340, false).kind);
+        assertEquals(340L, router.lastSwipeAt());
+    }
+
+    @Test
+    public void resetClearsTheSwipeGate() {
+        GestureRouter router = new GestureRouter(settings());
+        router.onSwipe(0, false);
+        assertEquals(GestureRouter.Kind.NOTHING, router.onSwipe(50, true).kind);
+        router.reset();
+        assertEquals(GestureRouter.Kind.MOVE_BACKWARD, router.onSwipe(60, true).kind);
+        assertTrue(router.hasSwipe());
+    }
+
+    @Test
+    public void reboundSwipeLeavesThePendingTapAlive() {
+        RingSettings s = settings();
+        s.toggleComboEnabled();
+        GestureRouter router = new GestureRouter(s);
+        router.onSwipe(0, false);
+        router.onTap(100);
+        assertEquals("아래 스와이프의 반동으로 위 스와이프가 와도 탭은 살아 있어야 함",
+                GestureRouter.Kind.NOTHING, router.onSwipe(200, true).kind);
+        assertEquals(1, router.pendingTaps());
+        GestureRouter.Result flushed = router.flush(700);
+        assertEquals(GestureRouter.Kind.SLOT, flushed.kind);
+        assertEquals(1, flushed.tapCount);
     }
 }
