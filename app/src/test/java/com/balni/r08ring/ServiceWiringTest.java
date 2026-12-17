@@ -72,6 +72,14 @@ public class ServiceWiringTest {
     }
 
     @Test
+    public void mainActivityLogsKeysPressedInsideTheAppToo() throws IOException {
+        String code = source("src/main/java/com/balni/r08ring/ui/MainActivity.java");
+        assertTrue("진단 로그 화면에서 반지를 누르면 키 줄이 바뀌어야 한다",
+                code.contains("RingDiagLog.key(this, code"));
+        assertTrue("로그 화면으로 이동한다", code.contains("HudModel.Screen.DIAG"));
+    }
+
+    @Test
     public void extrasListEndsWithTheDiagnosticLogRow() throws IOException {
         String code = source("src/main/java/com/balni/r08ring/core/ExtraList.java");
         assertTrue("진단 로그 줄이 있어야 한다", code.contains("ID_DIAG"));

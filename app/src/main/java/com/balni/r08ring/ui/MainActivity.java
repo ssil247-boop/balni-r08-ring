@@ -528,6 +528,11 @@ public final class MainActivity extends Activity implements HudView.Listener, Ri
         if (!KeyMap.isMappedKey(code)) {
             return super.dispatchKeyEvent(event);
         }
+        // 1.8 진단 로그 — 앱 화면 안에서 누른 반지 키도 남긴다(진단 로그 화면에서 바로 확인).
+        if (event.getAction() == KeyEvent.ACTION_DOWN && event.getRepeatCount() == 0) {
+            RingDiagLog.key(this, code,
+                    event.getDevice() == null ? null : event.getDevice().getName());
+        }
         boolean ringInput = isRingInput(event.getDevice(), code);
         if (ringInput) {
             // 반지(또는 출처를 알 수 없는 입력)는 1~4터치·콤보·홀드 규칙을 그대로 쓴다.
