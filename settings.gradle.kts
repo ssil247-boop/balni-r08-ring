@@ -16,3 +16,5 @@ dependencyResolutionManagement {
 
 rootProject.name = "BalniR08Ring"
 include(":app")
+include(":spp")
+include(":phone")

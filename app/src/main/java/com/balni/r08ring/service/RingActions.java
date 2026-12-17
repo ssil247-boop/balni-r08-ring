@@ -7,7 +7,9 @@ import android.provider.Settings;
 import com.balni.r08ring.ble.RingHub;
 import com.balni.r08ring.core.ComboAction;
 import com.balni.r08ring.core.HoldAction;
+import com.balni.r08ring.core.PicklePlan;
 import com.balni.r08ring.core.RingAction;
+import com.balni.r08ring.spp.SppProto;
 
 /** 반지 입력이 실제로 하는 일. 화면(Activity)과 접근성 서비스가 함께 쓴다. */
 public final class RingActions {
@@ -67,7 +69,7 @@ public final class RingActions {
                 openHiRokid(context, assistant);
                 break;
             case PICKLE_AI:
-                openPickleVoice(context);
+                openPickleVoice(context, SppProto.SRC_RING);
                 break;
             case AI_PIN:
                 if (service != null) {
@@ -114,7 +116,7 @@ public final class RingActions {
                 run(context, RingAction.HI_ROKID, null);
                 break;
             case PICKLE_AI:
-                run(context, RingAction.PICKLE_AI, null);
+                openPickleVoice(context, SppProto.SRC_HOLD);
                 break;
             case PHOTO:
                 run(context, RingAction.PHOTO, null);
@@ -219,31 +221,49 @@ public final class RingActions {
      * 반지 터치로 <b>피클에게 말로 묻기</b> — 하이 로키드 AI 대신 피클을 부른다.
      *
      * <ol>
-     *   <li>피클 앱의 통화(음성 질문) 딥링크 {@code pickle://call} 을 연다.</li>
-     *   <li>딥링크를 받는 앱이 없으면, 설치된 패키지 이름에 {@code pickle} 이 들어간 앱의
-     *       런처 화면을 연다(`com.pickle…` · `ai.pickle…` 등).</li>
-     *   <li>둘 다 없으면 "안경에 피클 앱이 없습니다 (폰 피클 연동 필요)" 라고 알린다.</li>
+     *   <li>안경에 피클 앱이 있으면 그 자리에서 연다 — 통화(음성 질문) 딥링크
+     *       {@code pickle://call}, 없으면 이름에 {@code pickle} 이 들어간 앱의 런처.</li>
+     *   <li>안경에 없으면 <b>블루투스 SPP</b> 로 짝지어 둔 폰의 {@code BalniPickleBridge} 에
+     *       {@code PICKLE_CALL} 을 보낸다. 폰에서 피클 통화가 열리면 안경 마이크·스피커로 말한다.</li>
+     *   <li>폰 브릿지도 응답이 없을 때만 {@code 폰에 Balni 피클 브릿지를 켜 주세요} 안내.</li>
      * </ol>
+     *
+     * @param source {@link SppProto#SRC_RING}(반지) 또는 {@link SppProto#SRC_HOLD}(길게 누르기)
      */
-    private static void openPickleVoice(Context context) {
+    private static void openPickleVoice(Context context, String source) {
         android.content.Intent view = new android.content.Intent(android.content.Intent.ACTION_VIEW,
                 android.net.Uri.parse(PICKLE_CALL_URL));
         view.addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK);
-        if (view.resolveActivity(context.getPackageManager()) != null) {
+        boolean deeplink = view.resolveActivity(context.getPackageManager()) != null;
+        String picklePackage = deeplink ? null : findPicklePackage(context);
+        PickleBridgeClient bridge = PickleBridgeClient.get(context);
+        PicklePlan.Action action = PicklePlan.decide(deeplink, picklePackage != null, bridge.isConnected());
+        if (action == PicklePlan.Action.OPEN_DEEPLINK) {
             try {
                 context.startActivity(view);
-                message(context, "피클에게 말로 묻기");
+                message(context, PicklePlan.message(action));
                 return;
             } catch (RuntimeException ignored) {
-                // 아래 단계로 넘어간다.
+                // 안경에서 딥링크가 막히면 앱 실행으로 넘어간다.
+                picklePackage = findPicklePackage(context);
+                if (picklePackage != null && launchQuietly(context, picklePackage)) {
+                    message(context, PicklePlan.message(PicklePlan.Action.OPEN_LAUNCHER));
+                    return;
+                }
+            }
+        } else if (action == PicklePlan.Action.OPEN_LAUNCHER) {
+            if (launchQuietly(context, picklePackage)) {
+                message(context, PicklePlan.message(action));
+                return;
             }
         }
-        String picklePackage = findPicklePackage(context);
-        if (picklePackage != null && launchQuietly(context, picklePackage)) {
-            message(context, "피클 열기");
+        PickleBridgeClient.Result result = bridge.requestPickleCall(source);
+        if (result == PickleBridgeClient.Result.UNAVAILABLE) {
+            message(context, SppProto.HINT_BRIDGE_OFF);
             return;
         }
-        message(context, "안경에 피클 앱이 없습니다 (폰 피클 연동 필요)");
+        message(context, PicklePlan.message(bridge.isConnected()
+                ? PicklePlan.Action.SEND_BRIDGE : PicklePlan.Action.TRY_BRIDGE));
     }
 
     /** 설치된 앱 중 이름에 {@code pickle} 이 들어간(런처가 있는) 패키지를 찾는다. */

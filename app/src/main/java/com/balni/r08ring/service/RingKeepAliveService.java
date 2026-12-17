@@ -57,6 +57,8 @@ public final class RingKeepAliveService extends Service {
         super.onCreate();
         createChannel();
         startForeground(NOTIFICATION_ID, buildNotification(accessibilityAlive()));
+        // 폰 피클 브릿지에 미리 붙어 둔다(안경에 피클이 없을 때 반지 터치가 바로 나가게).
+        PickleBridgeClient.get(this).preconnect();
     }
 
     @Override

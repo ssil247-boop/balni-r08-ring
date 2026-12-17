@@ -34,6 +34,7 @@ import com.balni.r08ring.core.RingSettings;
 import com.balni.r08ring.core.TextMetrics;
 import com.balni.r08ring.input.KeyMap;
 import com.balni.r08ring.input.MoveGate;
+import com.balni.r08ring.service.PickleBridgeClient;
 import com.balni.r08ring.service.RingA11yService;
 import com.balni.r08ring.service.RingActions;
 import com.balni.r08ring.service.RingKeepAliveService;
@@ -107,6 +108,8 @@ public final class MainActivity extends Activity implements HudView.Listener, Ri
                 View.SYSTEM_UI_FLAG_FULLSCREEN | View.SYSTEM_UI_FLAG_HIDE_NAVIGATION
                         | View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY);
         hub = RingHub.get(this);
+        // 다음 반지 터치 때 폰 피클이 곧바로 열리도록 미리 붙어 둔다(없으면 조용히 실패).
+        PickleBridgeClient.get(this).preconnect();
         router = new GestureRouter(hub.settings());
         hud = new HudView(this);
         hud.setListener(this);

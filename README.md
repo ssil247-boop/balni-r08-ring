@@ -3,7 +3,8 @@
 로키드 AI 글래스(480×640, Android 12 / YodaOS-Sprite)에서 **R08 스마트링**으로 안경을 조작하는
 아주 단순한 한국어 앱입니다. 화면은 한 장, 버튼은 크게, 글자는 적게.
 
-- 패키지: `com.balni.r08ring`
+- 안경 앱: 패키지 `com.balni.r08ring` (1.4 / versionCode 5)
+- 폰 브릿지: 패키지 `com.balni.r08ring.phone` (1.4 / versionCode 1) — 반지로 폰의 피클 부르기
 - 릴리스: [apk-latest](https://github.com/ssil247-boop/balni-r08-ring/releases/tag/apk-latest)
 - 안내서: [USER_GUIDE.md](USER_GUIDE.md)
 
@@ -16,10 +17,30 @@
 | 접근성 켜기 | 접근성이 꺼져 있으면 연결 버튼 아래에 주황색 버튼이 뜬다. 누르면 접근성 설정이 바로 열리고, 켜고 돌아오면 사라지며 연결이 이어진다 |
 | 스마트링 작동 | **상시 / 절전** 스위치. 절전이면 반지 입력을 모두 무시하고 반지에도 터치 중지 패킷을 보낸다 |
 | 1~4터치 | 각 터치에 11가지 동작 중 하나를 배정(선택·뒤로·사진·동영상·녹음·프롬프트·**하이로키드**·**피클(음성 질문)**·대화 고정·앱 실행·사용 안 함) |
+| 피클 (음성 질문) | 안경에 피클 앱이 있으면 그 자리에서 열고, 없으면 **블루투스 SPP 로 폰 브릿지**에 신호를 보내 **폰의 피클 통화**를 연다. 폰 브릿지도 없을 때만 `폰에 Balni 피클 브릿지를 켜 주세요` 안내 (1.4) |
 | 스와이프 | 위/아래 = 이전/다음 항목 이동. 한 번 쓸면 **한 칸만** 움직인다(260ms 문지기 + 56px 임계) |
 | 안경 다리 터치패드 | 반지 없이도 다리 터치패드의 방향·선택·뒤로 키와 스와이프로 커서를 움직인다 (`DPAD_*`·`ENTER`·`BACK`·터치 스와이프) |
 | 커서 표시 | 커서가 온 항목(연결 버튼·스마트링 작동·1~4터치·부가기능·목록)은 모두 흰 테두리 4.5px + 밝은 배경 + 왼쪽 흰 막대로 표시한다 |
 | 부가기능 | 반응 모드, 콤보 제스처, 길게 누르기, 화면 깨우기 보호, 미디어 키 가드, 배터리 표시, 화면 가리기, 건강 측정 |
+
+
+## 폰 브릿지 (1.4)
+
+안경에 피클 앱이 없어도 반지 터치로 **폰의 피클**을 부를 수 있게 해 주는 초경량 앱입니다.
+폰과 안경은 블루투스로 이미 짝지어져 있어서, 폰에서 피클 통화가 열리면 안경의 마이크·스피커로 그대로 말합니다.
+
+- 폰이 **SPP 서버**(insecure + secure RFCOMM, UUID `a7c4e210-8b3d-4f92-9c11-6e2d5a4b8f10`),
+  안경이 클라이언트입니다(Balni 내비·부동산 급매와 같은 검증된 구조).
+- 안경 `pickle_call` → 폰 `pickle://call` 딥링크 → 없으면 이름에 pickle 이 든 앱 런처 → 결과를 `call_result` 로 회신.
+- 안드로이드 10+ 는 포그라운드 서비스에서 화면 열기를 막기 때문에, **'다른 앱 위에 표시'** 를 허용하면
+  바로 열리고, 허용하지 않으면 같은 동작을 **알림(눌러서 열기)** 으로 대신합니다.
+- 폰 화면 한 장: 브릿지 켜기/끄기(기본 켜짐, 부팅 시 자동 시작) · 피클 앱 연결 테스트 · 마지막 안경 호출.
+
+| 모듈 | 내용 |
+| --- | --- |
+| `:app` | 안경 앱 (`com.balni.r08ring`) — 반지·HUD·동작 |
+| `:phone` | 폰 브릿지 (`com.balni.r08ring.phone`) — SPP 서버·피클 호출 |
+| `:spp` | 공용 프로토콜 (순수 Java) — 한 줄 JSON 패킷·파싱·라우팅·호출 기록 |
 
 ## 부가기능 화면 13줄
 
@@ -41,7 +62,7 @@
 export JAVA_HOME=/path/to/jdk17
 export ANDROID_HOME=/path/to/android-sdk      # compileSdk 36
 export BALNI_KEYSTORE=$HOME/.android/debug.keystore
-./gradlew :app:assembleRelease :app:testDebugUnitTest
+./gradlew :app:assembleRelease :phone:assembleRelease :app:testDebugUnitTest :spp:test
 ```
 
 서명 키는 `BALNI_KEYSTORE`(없으면 표준 debug 키)를 사용합니다. 개인용 빌드라 release 도 debug 키로 서명합니다.
@@ -49,18 +70,20 @@ export BALNI_KEYSTORE=$HOME/.android/debug.keystore
 ## 테스트
 
 ```bash
-./gradlew :app:testDebugUnitTest
+./gradlew :spp:test :app:testDebugUnitTest
 ```
 
-- 97개 단위 테스트: 패킷/체크섬/배터리/건강 파싱, 1~4탭 판별(창·바운스), 절전 모드 입력 차단,
+- **131개** 단위 테스트(`:spp` 27 + `:app` 104): 패킷/체크섬/배터리/건강 파싱, 1~4탭 판별(창·바운스), 절전 모드 입력 차단,
   콤보/홀드 라우팅, 설정 저장·복원, 부가기능 토글, 가드 정책, 포커스·스크롤, 끝단 시뮬레이션,
   반지 이름·서비스 UUID 판별(오탐 방지), 키 분류(미디어 키·다리 터치패드), 터치 스와이프 판정(56px),
   이동 문지기(260ms), 메인 화면 포커스 전체 순회(위→아래), 하이로키드·피클 선택·저장,
-  HUD 오류 사유·접근성 버튼·포커스 상자
+  HUD 오류 사유·접근성 버튼·포커스 상자,
+  SPP 한 줄 JSON 쓰기/읽기·깨진 줄·버전 거부, 패킷 종류별 필드, 폰 라우팅(딥링크→런처→없음),
+  마지막 호출 문구, 반지→폰→결과 회신 흐름
 - HUD 검사(실제 한글 폰트): `tools/hud/VerifyHud.java`
 
 ```bash
-javac -encoding UTF-8 -d build/hud/classes $(find app/src/main/java/com/balni/r08ring/core -name '*.java') tools/hud/VerifyHud.java
+javac -encoding UTF-8 -d build/hud/classes $(find app/src/main/java/com/balni/r08ring/core spp/src/main/java -name '*.java') tools/hud/VerifyHud.java
 java -Djava.awt.headless=true -cp build/hud/classes VerifyHud docs
 ```
 

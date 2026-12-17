@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Balni 피클 브릿지</string>
+    <string name="bridge_channel">피클 브릿지 상태</string>
+    <string name="call_channel">안경 피클 호출</string>
+    <string name="bridge_title">Balni 피클 브릿지</string>
+</resources>
