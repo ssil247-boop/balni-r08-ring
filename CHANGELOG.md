@@ -1,5 +1,66 @@
 # 변경 기록
 
+## 1.8 (2026-12-17)
+
+사용자 보고 — **"앱에서 나오면 접근성이 꺼져."** (로키드 안경에서 홈으로 나가거나 다른 앱을 띄우면
+반지 조작이 멈춤), 이어서 **"너가 앱로그기록은 확인못해?"**
+
+원인은 두 가지였습니다.
+① 접근성 서비스가 `android:exported="false"` 로 선언돼 있어, 앱 태스크를 정리한 로키드(YodaOS)가
+서비스를 다시 붙이려 해도 시스템이 바인딩을 거부했습니다.
+② 감시 서비스(`RingKeepAliveService`)가 `stopWithTask` 기본값(`true`) 때문에 태스크와 함께 정리되고,
+되살아나도 확인 주기가 60초라 한참 뒤에야 "꺼졌다"를 알았습니다.
+
+### 1. 접근성 서비스 재바인딩 (`AndroidManifest.xml`)
+- `RingA11yService` 에 **`android:exported="true"`** 와 **`android:stopWithTask="false"`** 를 적용했습니다.
+  실제 접근은 `android.permission.BIND_ACCESSIBILITY_SERVICE` 를 가진 시스템만 가능하므로,
+  외부 앱이 이 서비스에 붙는 경로는 열리지 않습니다.
+- `RingKeepAliveService` 에도 **`android:stopWithTask="false"`** 를 적용해 태스크가 닫혀도 살아남게 했습니다.
+
+### 2. 태스크가 닫히면 스스로를 다시 예약 (`RingKeepAliveService`)
+- `onTaskRemoved(Intent)` 를 새로 넣었습니다 — 앱 태스크가 닫히면 5초를 기다리지 않고 **즉시** 감시를
+  다시 걸고, 프로세스가 통째로 죽는 경우를 대비해 **0.5초 뒤 `AlarmManager`** 로 자기 자신을 다시 예약합니다
+  (`setExactAndAllowWhileIdle`, 정확한 알람 권한이 없는 기기에서는 `setAndAllowWhileIdle`).
+- 확인 주기 `WATCH_MS` 를 **60초 → 5초** 로 당겼습니다. 접근성이 꺼지면 5초 안에 감지해
+  `AccessibilityFixer.tryEnable()`(셸 권한이 있는 기기)와 알림 경고를 즉시 갱신하고, BLE 재연결도 5초 주기로 확인합니다.
+  알림은 접근성이 꺼져 있을 때만 **경고 채널**(IMPORTANCE_DEFAULT, `setOnlyAlertOnce`)로 바뀝니다.
+- 시작 경로를 안드로이드 8+ 표준인 **`startForegroundService`** 로 통일했습니다 —
+  `MainActivity.connectNow()`, `BootReceiver` → `restartIfWanted()`, 되살리기 알람(PendingIntent.getForegroundService).
+
+### 3. 판단은 core 로 (신규 `core/KeepAlivePlan`, `core/AccessibilityState`)
+- `KeepAlivePlan` — 감시 주기, 시작 방식(8+ 포그라운드), 태스크 종료 시 재예약, 재연결 시점,
+  경고 표시, 알람 시각, 알림 문구를 한 곳에 모았습니다(순수 클래스라 테스트·시뮬레이션이 그대로 씁니다).
+- `AccessibilityState` — `ENABLED_ACCESSIBILITY_SERVICES` 판정. 예전 `contains()` 는 **짧은 이름**
+  (`패키지/.service.RingA11yService`)을 못 찾고 **앞부분만 같은 다른 패키지**를 우리 것으로 착각했습니다.
+  이제 항목을 `패키지/클래스` 로 풀어 정확히 비교하고, 덧붙일 때 빈 항목·끝 콜론을 정리하며 중복을 만들지 않습니다.
+
+### 4. 안경에서 보는 진단 로그 (신규 `core/DiagLog`, `service/RingDiagLog`)
+- 원격에서 기기 logcat 을 볼 수 없어, 앱이 스스로 중요한 사건을 **최대 25줄** 남깁니다
+  (SharedPreferences 저장 — 앱을 나갔다 와도 유지). 기록 항목:
+  접근성 `onServiceConnected` / `onUnbind` / `onDestroy`, 감시 서비스 시작, 앱 태스크 닫힘,
+  접근성 꺼짐·다시 켜짐(상태가 **바뀔 때만**), 셸로 다시 켬, 최근 반지 키(`keyCode` + `deviceName`).
+- 반지는 누를 때마다 키를 보내므로 **연달아 오는 키는 마지막 한 줄만 갱신**합니다(도배 방지).
+  표기는 `18:53:17 [키] R08-1234 · 탭 85` 처럼 장치 이름을 앞에 둬, 좁은 화면에서 끝이 잘려도
+  "어떤 이름으로 잡히는지"는 남습니다. 같은 날은 `HH:mm:ss`, 다른 날은 `MM-dd HH:mm`.
+- 부가기능 맨 아래 **`진단 로그 보기`**(15번째 줄) → 최신 기록이 위로 오는 스크롤 목록 화면.
+  2터치(뒤로)를 누르면 부가기능 맨 아래 줄로 돌아옵니다.
+
+### 5. 테스트·검증
+- 신규 단위 테스트 — `KeepAlivePlanTest` 7, `AccessibilityStateTest` 7, `DiagLogTest` 9,
+  `ManifestTest` 6(매니페스트 속성을 실제 파일에서 확인: 접근성 exported/stopWithTask/권한,
+  감시 서비스 stopWithTask, 부팅 리시버, 필요한 권한), `ServiceWiringTest` 6(시작 경로가
+  `startForegroundService` 로 이어지는지, 예전 `startService` 가 남지 않았는지).
+- `HudLayoutTest` 에 진단 로그 화면(25줄, 아주 긴 장치 이름)과 마지막 줄 스크롤 도달 검사를 추가했습니다.
+- 스트레스 시뮬레이션에 **유지 17 시나리오** 추가(총 **177가지**, 실패 0건) — 태스크 10번 닫기,
+  5초 주기(1분 12회), 해제/재연결, 접근성 100회 전환, 알람 시각, 재연결 조건, 알림 문구, 로그 25줄·키 1줄.
+- 단위 테스트 합계 **226개**(`:app` 199 + `:spp` 27) 전부 통과.
+- HUD 실제 한글 폰트 검사 **16화면 × 2크기 = 32조합** 글자 겹침 0건 / 화면 밖 0건(`docs/preview_diag_480x640.png`).
+
+### 배포
+- `versionCode 9` / `versionName 1.8`, release APK 는 이전과 같은 debug 키로 서명(덮어쓰기 설치 가능).
+- `main` 푸시, `apk-latest` 릴리스 교체(`balni-r08-ring-1.8.apk`, `balni-r08-phone-bridge-1.4.apk`,
+  `sha256.txt`).
+
 ## 1.7 (2026-12-17)
 
 사용자 보고 — **"링앱은 왜 자꾸 앱에서 나오면 링이 작동이 안되는것 같지?"**, 확인 결과 **"소리도 안나"**.

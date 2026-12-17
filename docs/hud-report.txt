@@ -15,6 +15,7 @@ OPTIONS/480x640              글자 13개 · 겹침 0 · 넘침 0 · 화면밖 0
 EXTRAS/480x640               글자 24개 · 겹침 0 · 넘침 0 · 화면밖 0 OK
 APPS/480x640                 글자  9개 · 겹침 0 · 넘침 0 · 화면밖 0 OK
 GUIDE/480x640                글자  5개 · 겹침 0 · 넘침 0 · 화면밖 0 OK
+DIAG/480x640                 글자 10개 · 겹침 0 · 넘침 0 · 화면밖 0 OK
 MAIN/480x480                 글자 16개 · 겹침 0 · 넘침 0 · 화면밖 0 OK
 MAIN/480x480                 글자 16개 · 겹침 0 · 넘침 0 · 화면밖 0 OK
 MAIN/480x480                 글자 16개 · 겹침 0 · 넘침 0 · 화면밖 0 OK
@@ -30,6 +31,7 @@ OPTIONS/480x480              글자 12개 · 겹침 0 · 넘침 0 · 화면밖 0
 EXTRAS/480x480               글자 22개 · 겹침 0 · 넘침 0 · 화면밖 0 OK
 APPS/480x480                 글자  9개 · 겹침 0 · 넘침 0 · 화면밖 0 OK
 GUIDE/480x480                글자  5개 · 겹침 0 · 넘침 0 · 화면밖 0 OK
+DIAG/480x480                 글자 10개 · 겹침 0 · 넘침 0 · 화면밖 0 OK
 미리보기 저장: docs/preview_glasses_r08.png
 미리보기 저장: docs/preview_main_480x480.png
 미리보기 저장: docs/preview_main_switch_focus_480x640.png
@@ -47,5 +49,6 @@ GUIDE/480x480                글자  5개 · 겹침 0 · 넘침 0 · 화면밖 0
 미리보기 저장: docs/preview_extras_480x640.png
 미리보기 저장: docs/preview_apps_480x640.png
 미리보기 저장: docs/preview_guide_480x640.png
+미리보기 저장: docs/preview_diag_480x640.png
 
 결과: 글자 겹침 0건, 화면 밖 넘침 0건 — 통과
