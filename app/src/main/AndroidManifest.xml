@@ -28,6 +28,9 @@
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
     <uses-permission android:name="android.permission.WAKE_LOCK" />
     <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS" />
+    <!-- 앱 태스크가 닫힌 뒤 감시 서비스를 다시 깨우는 알람(1.8). 정확한 알람을 못 쓰는 기기에서는
+         알람 매니저의 '조금 늦게' 모드로 내려간다. -->
+    <uses-permission android:name="android.permission.SCHEDULE_EXACT_ALARM" />
 
     <!-- '앱 실행' 목록에 설치된 앱을 보여 주기 위한 최소 조회 범위 -->
     <queries>
@@ -61,11 +64,15 @@
             </intent-filter>
         </activity>
 
+        <!-- 1.8 — 앱을 나가도 시스템이 이 서비스를 다시 붙일 수 있게 exported 를 열고,
+             태스크가 닫혀도 서비스가 죽지 않게 stopWithTask=false. 실제 접근은
+             BIND_ACCESSIBILITY_SERVICE 권한이 있는 시스템만 할 수 있다. -->
         <service
             android:name=".service.RingA11yService"
-            android:exported="false"
+            android:exported="true"
             android:label="@string/service_label"
-            android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE">
+            android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE"
+            android:stopWithTask="false">
             <intent-filter>
                 <action android:name="android.accessibilityservice.AccessibilityService" />
             </intent-filter>
@@ -77,7 +84,8 @@
         <service
             android:name=".service.RingKeepAliveService"
             android:exported="false"
-            android:foregroundServiceType="connectedDevice" />
+            android:foregroundServiceType="connectedDevice"
+            android:stopWithTask="false" />
 
         <receiver
             android:name=".service.BootReceiver"

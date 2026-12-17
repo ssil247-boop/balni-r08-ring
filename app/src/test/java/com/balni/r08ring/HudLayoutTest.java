@@ -1,5 +1,6 @@
 package com.balni.r08ring;
 
+import com.balni.r08ring.core.DiagLog;
 import com.balni.r08ring.core.ExtraList;
 import com.balni.r08ring.core.HudItem;
 import com.balni.r08ring.core.HudLayout;
@@ -93,7 +94,8 @@ public class HudLayoutTest {
         return model;
     }
 
-    private HudModel guide() {        HudModel model = new HudModel();
+    private HudModel guide() {
+        HudModel model = new HudModel();
         model.screen = HudModel.Screen.GUIDE;
         model.title = "접근성 켜기";
         model.guideLines = new String[]{
@@ -101,6 +103,22 @@ public class HudLayoutTest {
                 "켠 뒤 이 화면으로 돌아오면 자동으로 이어집니다.",
                 "한 번만 하면 됩니다."
         };
+        return model;
+    }
+
+    /** 1.8 — 진단 로그 화면(최대 25줄, 긴 장치 이름 포함) 이 가장 빡빡한 목록이다. */
+    private HudModel diagLog() {
+        HudModel model = new HudModel();
+        model.screen = HudModel.Screen.DIAG;
+        model.title = "진단 로그";
+        long now = System.currentTimeMillis();
+        String[] labels = new String[DiagLog.MAX];
+        for (int i = 0; i < labels.length; i++) {
+            labels[i] = DiagLog.keyLine(now - (labels.length - i) * 60_000L, now, 85,
+                    "R08-1234 (아주 긴 블루투스 장치 이름)");
+        }
+        model.listLabels = labels;
+        model.message = "2터치 뒤로 · 누르면 새로 고침";
         return model;
     }
 
@@ -147,6 +165,7 @@ public class HudLayoutTest {
         models.add(extras());
         models.add(apps(30));
         models.add(guide());
+        models.add(diagLog());
         return models;
     }
 
@@ -390,6 +409,32 @@ public class HudLayoutTest {
             assertNotNull(right);
             assertFalse("상태줄과 배터리가 겹치면 안 됨", status.overlapsText(right));
             assertTrue(right.right <= size[0]);
+        }
+    }
+
+    // ------------------------------------------------ 진단 로그(1.8)
+
+    @Test
+    public void diagnosticLogScreenScrollsThroughTwentyFiveLines() {
+        for (int[] size : SIZES) {
+            HudScene scene = HudLayout.build(diagLog(), size[0], size[1], metrics);
+            assertEquals("진단 로그 25줄", DiagLog.MAX, scene.totalRows);
+            assertTrue("스크롤이 필요해야 함", scene.visibleRows < scene.totalRows);
+            assertTrue("한 화면에 여러 줄이 보여야 함", scene.visibleRows >= 3);
+            assertTrue("첫 줄이 보여야 함", scene.focusIndexOf("list:0") >= 0);
+            assertEquals("2터치 뒤로 · 누르면 새로 고침", scene.find(HudLayout.ID_HINT).text);
+        }
+    }
+
+    @Test
+    public void diagnosticLogLastLineIsReachableWithoutLeavingTheScreen() {
+        HudModel model = diagLog();
+        model.scrollTop = DiagLog.MAX;
+        model.focusAction = "list:" + (DiagLog.MAX - 1);
+        for (int[] size : SIZES) {
+            HudScene scene = HudLayout.build(model, size[0], size[1], metrics);
+            assertTrue("마지막 줄까지 스크롤", scene.firstIndex + scene.visibleRows >= DiagLog.MAX);
+            assertTrue("마지막 줄에 커서", scene.focusIndexOf("list:" + (DiagLog.MAX - 1)) >= 0);
         }
     }
 }

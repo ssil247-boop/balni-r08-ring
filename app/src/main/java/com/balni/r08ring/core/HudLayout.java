@@ -62,6 +62,7 @@ public final class HudLayout {
             case OPTIONS:
             case APPS:
             case EXTRAS:
+            case DIAG:
                 buildList(model, width, height, metrics, scene);
                 break;
             case MAIN:

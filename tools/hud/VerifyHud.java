@@ -1,3 +1,4 @@
+import com.balni.r08ring.core.DiagLog;
 import com.balni.r08ring.core.ExtraList;
 import com.balni.r08ring.core.HudItem;
 import com.balni.r08ring.core.HudLayout;
@@ -148,6 +149,8 @@ public final class VerifyHud {
                 name = "preview_guide_480x640.png";
             } else if (model.screen == HudModel.Screen.APPS) {
                 name = "preview_apps_480x640.png";
+            } else if (model.screen == HudModel.Screen.DIAG) {
+                name = "preview_diag_480x640.png";
             }
             if (name == null) {
                 continue;
@@ -381,6 +384,7 @@ public final class VerifyHud {
         models.add(extras());
         models.add(apps());
         models.add(guide());
+        models.add(diagLog());
         return models;
     }
 
@@ -439,7 +443,8 @@ public final class VerifyHud {
         return model;
     }
 
-    private static HudModel guide() {        HudModel model = new HudModel();
+    private static HudModel guide() {
+        HudModel model = new HudModel();
         model.screen = HudModel.Screen.GUIDE;
         model.title = "접근성 켜기";
         model.guideLines = new String[]{
@@ -448,6 +453,28 @@ public final class VerifyHud {
                 "한 번만 하면 됩니다."
         };
         model.focusAction = "guide";
+        return model;
+    }
+
+    /** 1.8 — 진단 로그 화면(접근성 연결·태스크 닫힘·마지막 반지 키). */
+    private static HudModel diagLog() {
+        HudModel model = new HudModel();
+        model.screen = HudModel.Screen.DIAG;
+        model.title = "진단 로그";
+        long now = System.currentTimeMillis();
+        String[] labels = {
+                DiagLog.keyLine(now - 15_000L, now, 85, "R08-1234"),
+                DiagLog.line(now - 42_000L, now, "앱 태스크 닫힘 — 감시 재예약"),
+                DiagLog.line(now - 42_500L, now, "접근성 다시 켜짐"),
+                DiagLog.line(now - 48_500L, now, "접근성 꺼짐 감지"),
+                DiagLog.line(now - 49_000L, now, "셸로 접근성 다시 켬"),
+                DiagLog.keyLine(now - 90_000L, now, 87, "R08-1234"),
+                DiagLog.line(now - 3_600_000L, now, "감시 서비스 시작"),
+                DiagLog.line(now - 3_601_000L, now, "접근성 연결"),
+        };
+        model.listLabels = labels;
+        model.message = "2터치 뒤로 · 누르면 새로 고침";
+        model.focusAction = "list:0";
         return model;
     }
 

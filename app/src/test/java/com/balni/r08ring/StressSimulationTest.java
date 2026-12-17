@@ -5,10 +5,12 @@ import android.view.KeyEvent;
 import com.balni.r08ring.core.AppPresence;
 import com.balni.r08ring.core.BatteryPlan;
 import com.balni.r08ring.core.BatteryText;
+import com.balni.r08ring.core.DiagLog;
 import com.balni.r08ring.core.GestureRouter;
 import com.balni.r08ring.core.InputPolicy;
 import com.balni.r08ring.core.KeyDebounce;
 import com.balni.r08ring.core.KeyGesture;
+import com.balni.r08ring.core.KeepAlivePlan;
 import com.balni.r08ring.core.MediaKeyRelay;
 import com.balni.r08ring.core.RingSettings;
 import com.balni.r08ring.core.SoundPlan;
@@ -1066,6 +1068,98 @@ public class StressSimulationTest {
                 assertEquals(KeyDebounce.SAME_KEY_MS, MediaKeyRelay.SAME_KEY_MS));
     }
 
+    // ------------------------------------------------------------ 9. 앱 밖 유지 — 접근성 감시 (1.8)
+
+    /**
+     * 1.8 — 사용자 보고 "앱에서 나오면 접근성이 꺼져" 의 재발을 막는 규칙.
+     * 태스크 닫기·재부팅·접근성 껴짐/켜짐을 반복해도 감시가 매번 돌아오는지 본다.
+     */
+    private void keepAliveScenarios() {
+        add("유지", "태스크를 10번 닫아도 매번 감시를 다시 건다", () -> {
+            for (int i = 0; i < 10; i++) {
+                assertTrue("닫기 " + i, KeepAlivePlan.restartOnTaskRemoved(true));
+                assertEquals("닫기 " + i + " 시작 방식", KeepAlivePlan.Start.FOREGROUND,
+                        KeepAlivePlan.startMode(34, true));
+            }
+        });
+        add("유지", "감시 주기 5초 — 1분에 12번 확인한다", () ->
+                assertEquals(12L, 60_000L / KeepAlivePlan.WATCH_MS));
+        add("유지", "해제를 누르면 태스크가 닫혀도 되살리지 않는다", () -> {
+            assertFalse(KeepAlivePlan.restartOnTaskRemoved(false));
+            assertEquals(KeepAlivePlan.Start.NONE, KeepAlivePlan.startMode(34, false));
+        });
+        add("유지", "해제했다가 다시 연결하면 그때부터 되살린다", () -> {
+            assertFalse(KeepAlivePlan.restartOnTaskRemoved(false));
+            assertTrue(KeepAlivePlan.restartOnTaskRemoved(true));
+        });
+        add("유지", "접근성 껴짐/켜짐 100번 전환을 매번 알아챈다", () -> {
+            boolean alive = true;
+            int warnings = 0;
+            for (int i = 0; i < 100; i++) {
+                alive = !alive;
+                if (KeepAlivePlan.warning(alive)) {
+                    warnings++;
+                }
+            }
+            assertEquals(50, warnings);
+        });
+        add("유지", "꺼져 있으면 5초마다 다시 켜 보고, 켜져 있으면 건드리지 않는다", () -> {
+            assertTrue(KeepAlivePlan.fixAttemptDue(false));
+            assertFalse(KeepAlivePlan.fixAttemptDue(true));
+        });
+        add("유지", "되살리기 알람은 5초 감시보다 먼저 온다", () ->
+                assertTrue(KeepAlivePlan.TASK_GONE_GRACE_MS < KeepAlivePlan.WATCH_MS));
+        add("유지", "알람 시각은 태스크 종료 직후", () -> {
+            long now = 123_456L;
+            assertEquals(now + 500L, KeepAlivePlan.alarmAt(now));
+        });
+        add("유지", "BLE 재연결은 연결됨/찾는중/연결중이 아닐 때만", () -> {
+            assertTrue(KeepAlivePlan.reconnectDue(false, false, false));
+            assertFalse(KeepAlivePlan.reconnectDue(true, false, false));
+            assertFalse(KeepAlivePlan.reconnectDue(false, true, false));
+            assertFalse(KeepAlivePlan.reconnectDue(false, false, true));
+        });
+        add("유지", "안드로이드 12 안경도 포그라운드 서비스로 시작한다", () ->
+                assertEquals(KeepAlivePlan.Start.FOREGROUND, KeepAlivePlan.startMode(31, true)));
+        add("유지", "안드로이드 8 미만만 평범한 서비스", () ->
+                assertEquals(KeepAlivePlan.Start.PLAIN, KeepAlivePlan.startMode(25, true)));
+        add("유지", "알림 줄 — 켜져 있으면 대기, 꺼져 있으면 경고", () -> {
+            assertEquals("반지 입력 대기 중 · 반지 82%",
+                    KeepAlivePlan.notificationText(true, " · 반지 82%"));
+            assertEquals("접근성을 켜면 반지 조작이 됩니다 · 반지 82%",
+                    KeepAlivePlan.notificationText(false, " · 반지 82%"));
+        });
+        add("유지", "배터리 값이 없어도 알림 줄이 비지 않는다", () -> {
+            assertTrue(KeepAlivePlan.notificationText(true, " · 반지 --%").endsWith("반지 --%"));
+            assertEquals("반지 입력 대기 중", KeepAlivePlan.notificationText(true, ""));
+        });
+        add("유지", "감시 고리는 연결을 원할 때만 돈다", () -> {
+            assertTrue(KeepAlivePlan.keepWatching(true));
+            assertFalse(KeepAlivePlan.keepWatching(false));
+        });
+        add("유지", "진단 로그는 25줄까지만 남는다", () -> {
+            java.util.List<String> lines = new ArrayList<>();
+            for (int i = 0; i < 60; i++) {
+                lines = DiagLog.push(lines, "줄 " + i);
+            }
+            assertEquals(DiagLog.MAX, lines.size());
+            assertTrue(lines.get(lines.size() - 1).endsWith("줄 59"));
+        });
+        add("유지", "반지 키가 쏟아져도 진단 로그는 한 줄이다", () -> {
+            java.util.List<String> lines = new ArrayList<>();
+            for (int i = 0; i < 40; i++) {
+                lines = DiagLog.pushKey(lines, DiagLog.keyLine(1_766_022_727_000L,
+                        1_766_022_727_000L, 85, RING));
+            }
+            assertEquals(1, lines.size());
+        });
+        add("유지", "진단 로그에 남는 키 이름", () -> {
+            assertTrue(DiagLog.keyLine(0, 0, 87, RING).contains("아래 87"));
+            assertTrue(DiagLog.keyLine(0, 0, 88, RING).contains("위 88"));
+            assertTrue(DiagLog.keyLine(0, 0, 85, RING).contains("탭 85"));
+        });
+    }
+
     // ------------------------------------------------------------ 실행
 
     @Test
@@ -1079,6 +1173,7 @@ public class StressSimulationTest {
         debounceScenarios();
         batteryScenarios();
         relayScenarios();
+        keepAliveScenarios();
 
         StringBuilder report = new StringBuilder();
         String currentGroup = "";

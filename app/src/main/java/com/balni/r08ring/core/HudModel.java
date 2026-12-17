@@ -3,7 +3,7 @@ package com.balni.r08ring.core;
 /** 화면 한 장에 필요한 값 묶음. Activity 가 채우고 HudLayout 이 읽기만 한다. */
 public final class HudModel {
 
-    public enum Screen { MAIN, OPTIONS, APPS, EXTRAS, GUIDE }
+    public enum Screen { MAIN, OPTIONS, APPS, EXTRAS, DIAG, GUIDE }
 
     public enum Link { DISCONNECTED, SCANNING, CONNECTING, CONNECTED, ERROR }
 

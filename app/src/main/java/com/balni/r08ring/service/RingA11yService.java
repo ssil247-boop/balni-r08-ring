@@ -107,11 +107,14 @@ public final class RingA11yService extends AccessibilityService {
         // 화면이 떠 있으면 '접근성 켜기' 버튼을 바로 지울 수 있게 알린다.
         hub.notifyObservers();
         Log.i(TAG, "반지 접근성 서비스 시작");
+        // 1.8 — 앱을 나갔다 와도 '언제 연결됐는지'를 안경에서 볼 수 있게 남긴다.
+        RingDiagLog.event(this, "접근성 연결");
     }
 
     @Override
     public boolean onUnbind(android.content.Intent intent) {
         instance = null;
+        RingDiagLog.event(this, "접근성 해제 — 시스템이 끊음");
         RingHub hub = RingHub.get(this);
         hub.removeObserver(hubObserver);
         hub.notifyObservers();
@@ -124,6 +127,14 @@ public final class RingA11yService extends AccessibilityService {
             assistant.unbind();
         }
         return super.onUnbind(intent);
+    }
+
+    /** 앱 프로세스가 정리될 때 — 다음에 켜졌을 때 '왜 꺼졌는지'를 진단 로그에서 본다. */
+    @Override
+    public void onDestroy() {
+        instance = null;
+        RingDiagLog.event(this, "접근성 서비스 종료");
+        super.onDestroy();
     }
 
     public Navigator navigator() {
@@ -154,6 +165,10 @@ public final class RingA11yService extends AccessibilityService {
         int keyCode = event.getKeyCode();
         if (!isRingDevice(event, keyCode)) {
             return false;
+        }
+        // 1.8 진단 로그 — 어떤 키가 어느 장치 이름으로 들어오는지 한 줄만 남긴다.
+        if (event.getAction() == KeyEvent.ACTION_DOWN && event.getRepeatCount() == 0) {
+            RingDiagLog.key(this, keyCode, deviceName(event));
         }
         RingSettings settings = RingHub.get(this).settings();
         if (!settings.inputEnabled()) {
@@ -240,6 +255,10 @@ public final class RingA11yService extends AccessibilityService {
             // 반지로 볼 수 없는 미디어 키(사용자가 '해제'를 누른 뒤 등)는 시스템에 그대로 넘긴다.
             return false;
         }
+        // 1.8 진단 로그 — 미디어 세션 길로 들어온 키도 한 줄 남긴다.
+        if (event.getAction() == KeyEvent.ACTION_DOWN && event.getRepeatCount() == 0) {
+            RingDiagLog.key(this, keyCode, deviceName(event));
+        }
         if (!settings.inputEnabled()) {
             // 절전 모드 — 소비만 하고 낮은 '뚜' 소리로 눌렸다는 것만 알린다.
             if (event.getAction() == KeyEvent.ACTION_DOWN && event.getRepeatCount() == 0) {
@@ -274,6 +293,15 @@ public final class RingA11yService extends AccessibilityService {
         }
         long delay = Math.max(1L, deadline - SystemClock.uptimeMillis());
         handler.postDelayed(mediaSettleRunnable, delay);
+    }
+
+    /** 키 이벤트를 보낸 장치 이름(없으면 null). 진단 로그에 '어떤 이름으로 잡히는지' 남긴다. */
+    private static String deviceName(KeyEvent event) {
+        try {
+            return event.getDevice() == null ? null : event.getDevice().getName();
+        } catch (RuntimeException ignored) {
+            return null;
+        }
     }
 
     /** 제스처 하나를 실제 동작으로 — 앱 안(Activity)과 같은 표({@link SoundPlan})를 쓴다. */

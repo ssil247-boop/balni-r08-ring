@@ -42,6 +42,7 @@ import com.balni.r08ring.input.MoveGate;
 import com.balni.r08ring.service.PickleBridgeClient;
 import com.balni.r08ring.service.RingA11yService;
 import com.balni.r08ring.service.RingActions;
+import com.balni.r08ring.service.RingDiagLog;
 import com.balni.r08ring.service.RingKeepAliveService;
 
 import java.util.ArrayList;
@@ -260,6 +261,17 @@ public final class MainActivity extends Activity implements HudView.Listener, Ri
                         "화면 가리기(방해금지)에 필요합니다."};
                 model.guideLabel = "설정 열기";
                 break;
+            case DIAG:
+                // 1.8 — 최신 줄이 맨 위로 오게 뒤집어 보여 준다(안경에서는 위가 먼저 읽힌다).
+                model.title = "진단 로그";
+                List<String> logLines = RingDiagLog.read(this);
+                String[] logLabels = new String[logLines.size()];
+                for (int i = 0; i < logLines.size(); i++) {
+                    logLabels[i] = logLines.get(logLines.size() - 1 - i);
+                }
+                model.listLabels = logLabels.length == 0 ? new String[]{"기록 없음"} : logLabels;
+                model.message = "2터치 뒤로 · 누르면 새로 고침";
+                break;
             case MAIN:
             default:
                 break;
@@ -402,12 +414,20 @@ public final class MainActivity extends Activity implements HudView.Listener, Ri
                     render();
                     return;
                 }
+                if (ExtraList.isDiag(id)) {
+                    // 1.8 — 앱이 남긴 진단 로그를 안경에서 바로 본다.
+                    openScreen(HudModel.Screen.DIAG);
+                    return;
+                }
                 if (ExtraList.activate(hub.settings(), id)) {
                     hub.saveSettings();
                     hub.applyGuards();
                 }
                 break;
             }
+            case DIAG:
+                // 읽기 전용 화면 — 줄을 누르면(onHudAction → render) 최신 기록으로 다시 그려진다.
+                break;
             default:
                 break;
         }
@@ -447,7 +467,8 @@ public final class MainActivity extends Activity implements HudView.Listener, Ri
     /** 반지 연결만 담당한다(접근성 안내 화면과 분리). */
     private void connectNow() {
         hub.connect();
-        startService(new Intent(this, RingKeepAliveService.class));
+        // 1.8 — 안드로이드 8+ 표준인 startForegroundService 로 시작한다(백그라운드에서 죽지 않게).
+        RingKeepAliveService.start(this);
         hub.setMessage("반지에 연결합니다");
         requestBatteryOptimizationOnce();
     }
@@ -709,7 +730,7 @@ public final class MainActivity extends Activity implements HudView.Listener, Ri
 
     private boolean isListScreen() {
         return screen == HudModel.Screen.EXTRAS || screen == HudModel.Screen.OPTIONS
-                || screen == HudModel.Screen.APPS;
+                || screen == HudModel.Screen.APPS || screen == HudModel.Screen.DIAG;
     }
 
     private void goBack() {
@@ -718,6 +739,16 @@ public final class MainActivity extends Activity implements HudView.Listener, Ri
             return;
         }
         lastBackAt = now;
+        if (screen == HudModel.Screen.DIAG) {
+            // 로그는 부가기능에서 열었으므로 뒤로 가면 부가기능으로 돌아간다(맨 아래 줄에 커서).
+            int last = Math.max(0, ExtraList.rows(hub.settings()).size() - 1);
+            screen = HudModel.Screen.EXTRAS;
+            scrollTop = last;
+            focusAction = HudLayout.PREFIX_LIST + last;
+            moveGate.reset();
+            render();
+            return;
+        }
         if (screen != HudModel.Screen.MAIN) {
             screen = HudModel.Screen.MAIN;
             focusAction = HudLayout.ACTION_CONNECT;

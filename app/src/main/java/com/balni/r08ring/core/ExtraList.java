@@ -22,6 +22,8 @@ public final class ExtraList {
     public static final String ID_HEALTH_HEART = "health.heart";
     public static final String ID_HEALTH_SPO2 = "health.spo2";
     public static final String ID_HEALTH_TEMP = "health.temp";
+    /** 1.8 — 앱이 남긴 진단 로그를 안경에서 바로 본다(부가기능 맨 아래). */
+    public static final String ID_DIAG = "diag.log";
 
     public enum Kind { SWITCH, CHOICE, ACTION }
 
@@ -65,7 +67,13 @@ public final class ExtraList {
         rows.add(new Row(ID_HEALTH_HEART, "심박수 재기", "측정", Kind.ACTION, true));
         rows.add(new Row(ID_HEALTH_SPO2, "산소포화도 재기", "측정", Kind.ACTION, true));
         rows.add(new Row(ID_HEALTH_TEMP, "체온 재기", "측정", Kind.ACTION, true));
+        // 맨 아래 실행 줄 — 앱 로그(접근성 연결·해제, 감시 시작, 태스크 닫힘, 마지막 반지 키).
+        rows.add(new Row(ID_DIAG, "진단 로그 보기", "보기", Kind.ACTION, true));
         return rows;
+    }
+
+    public static boolean isDiag(String id) {
+        return ID_DIAG.equals(id);
     }
 
     public static boolean isHealth(String id) {

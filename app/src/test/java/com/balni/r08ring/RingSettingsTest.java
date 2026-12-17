@@ -120,12 +120,19 @@ public class RingSettingsTest {
     public void extrasListCoversEveryFeature() {
         RingSettings s = RingSettings.defaults();
         List<ExtraList.Row> rows = ExtraList.rows(s);
-        assertEquals(14, rows.size());
+        assertEquals(15, rows.size());
         assertEquals("안정", rows.get(0).value);
         assertEquals("꺼짐", rows.get(1).value);
         assertFalse(rows.get(2).enabled);
         assertEquals("켜짐", rows.get(4).value);
         assertEquals("가리기", rows.get(5).value);
+        // 1.8 — 맨 아래는 진단 로그(읽기 전용 실행 줄).
+        ExtraList.Row diag = rows.get(rows.size() - 1);
+        assertEquals(ExtraList.ID_DIAG, diag.id);
+        assertEquals("진단 로그 보기", diag.label);
+        assertTrue(diag.enabled);
+        assertTrue(ExtraList.isDiag(diag.id));
+        assertFalse("진단 로그는 토글 대상이 아니다", ExtraList.activate(s, ExtraList.ID_DIAG));
     }
 
     @Test
