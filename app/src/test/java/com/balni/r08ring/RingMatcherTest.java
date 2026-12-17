@@ -1,0 +1,80 @@
+package com.balni.r08ring;
+
+import com.balni.r08ring.ble.RingMatcher;
+
+import org.junit.Test;
+
+import java.util.Arrays;
+import java.util.Collections;
+import java.util.List;
+import java.util.UUID;
+
+import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertFalse;
+import static org.junit.Assert.assertTrue;
+
+/** 반지 이름·서비스 UUID 판별(오탐 방지 포함) 단위 테스트. */
+public class RingMatcherTest {
+
+    @Test
+    public void r08AndCompatNamesAreRecognized() {
+        String[] names = {
+                "R08", "R08_1A2B", "R08-1234", "r08", "SR08", "SR08_ABCD",
+                "QRing", "Q-Ring 2", "Colmi R02", "COLMI", "Smart Ring", "SMARTRING",
+                "Ring_AB12", "MyRing",
+        };
+        for (String name : names) {
+            assertTrue("반지로 잡아야 함: " + name, RingMatcher.looksLikeRingName(name));
+        }
+    }
+
+    @Test
+    public void strongNamesRankHigherThanGenericRingNames() {
+        assertEquals(RingMatcher.RANK_STRONG, RingMatcher.rank("R08"));
+        assertEquals(RingMatcher.RANK_STRONG, RingMatcher.rank("QRing"));
+        assertEquals(RingMatcher.RANK_STRONG, RingMatcher.rank("Colmi R02"));
+        assertEquals(RingMatcher.RANK_STRONG, RingMatcher.rank("SR08"));
+        assertEquals(RingMatcher.RANK_WEAK, RingMatcher.rank("Ring_AB12"));
+        assertEquals(RingMatcher.RANK_NONE, RingMatcher.rank("Rokid Glasses"));
+    }
+
+    @Test
+    public void nonRingNamesAreRejected() {
+        String[] names = {
+                null, "", "   ", "Rokid Glasses", "Rokid", "Galaxy Buds2", "MI Smart Band 7",
+                "SPRINGFIELD SPEAKER", "Earring", "Keyring", "HEARING AID", "String Lights",
+                "Ceiling Lamp", "Pairing Station", "RINGKE case", "AirPods Pro",
+        };
+        for (String name : names) {
+            assertFalse("반지가 아님: " + name, RingMatcher.looksLikeRingName(name));
+        }
+    }
+
+    @Test
+    public void controlServiceUuidAloneIsEnough() {
+        List<UUID> uuids = Collections.singletonList(RingMatcher.CONTROL_SERVICE);
+        assertTrue(RingMatcher.advertisesControlService(uuids));
+        assertTrue(RingMatcher.isRing(true, null));
+        assertTrue(RingMatcher.isRing(true, "Unknown Device"));
+        assertFalse(RingMatcher.isRing(
+                false, "Unknown Device"));
+    }
+
+    @Test
+    public void otherServiceUuidsAreIgnored() {
+        List<UUID> uuids = Arrays.asList(
+                UUID.fromString("0000180d-0000-1000-8000-00805f9b34fb"),
+                UUID.fromString("0000fe59-0000-1000-8000-00805f9b34fb"));
+        assertFalse(RingMatcher.advertisesControlService(uuids));
+        assertFalse(RingMatcher.advertisesControlService(Collections.emptyList()));
+        assertFalse(RingMatcher.advertisesControlService(null));
+    }
+
+    @Test
+    public void uppercaseLowercaseAndSeparatorsDoNotMatter() {
+        assertTrue(RingMatcher.looksLikeRingName("qr-ing"));
+        assertTrue(RingMatcher.looksLikeRingName("colmi_r02"));
+        assertTrue(RingMatcher.looksLikeRingName("R 0 8"));
+        assertEquals(RingMatcher.rank("r08"), RingMatcher.RANK_STRONG);
+    }
+}

@@ -86,8 +86,18 @@ public final class HudView extends View {
     private void drawBox(Canvas canvas, HudItem item) {
         boolean pill = item.id == HudLayout.ID_MODE_PILL_BOX;
         boolean button = item.id == HudLayout.ID_CONNECT_BOX || item.id == HudLayout.ID_GUIDE_BOX;
+        boolean access = item.id == HudLayout.ID_ACCESS_BOX;
         float radius = pill ? item.height() / 2f : Math.min(14f, item.height() / 3f);
         rect.set(item.left, item.top, item.right, item.bottom);
+        if (access) {
+            // 접근성 안내 — 놓치지 않도록 경고색 테두리로 띄운다.
+            paint.setColor(Color.parseColor("#2E2410"));
+            canvas.drawRoundRect(rect, radius, radius, paint);
+            stroke.setColor(WARN);
+            stroke.setStrokeWidth(2.5f);
+            canvas.drawRoundRect(rect, radius, radius, stroke);
+            return;
+        }
         if (button) {
             paint.setColor(Color.parseColor("#1C7A46"));
             canvas.drawRoundRect(rect, radius, radius, paint);
@@ -148,6 +158,10 @@ public final class HudView extends View {
             case HudLayout.ID_MESSAGE:
             case HudLayout.ID_HINT:
                 return TEXT_DIM;
+            case HudLayout.ID_ALERT:
+                return WARN;
+            case HudLayout.ID_ACCESS_TEXT:
+                return WARN;
             case HudLayout.ID_CONNECT_TEXT:
             case HudLayout.ID_GUIDE_TEXT:
                 return Color.WHITE;

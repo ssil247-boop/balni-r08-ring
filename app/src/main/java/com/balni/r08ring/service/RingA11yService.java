@@ -75,6 +75,8 @@ public final class RingA11yService extends AccessibilityService {
         hub.addObserver(hubObserver);
         router = new GestureRouter(hub.settings());
         refreshGuards();
+        // 화면이 떠 있으면 '접근성 켜기' 버튼을 바로 지울 수 있게 알린다.
+        hub.notifyObservers();
         Log.i(TAG, "반지 접근성 서비스 시작");
     }
 
@@ -83,6 +85,7 @@ public final class RingA11yService extends AccessibilityService {
         instance = null;
         RingHub hub = RingHub.get(this);
         hub.removeObserver(hubObserver);
+        hub.notifyObservers();
         if (mediaGuard != null) {
             mediaGuard.release();
         }

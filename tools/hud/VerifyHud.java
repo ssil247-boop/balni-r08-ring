@@ -134,6 +134,10 @@ public final class VerifyHud {
                 name = "preview_glasses_r08.png";
             } else if (model.screen == HudModel.Screen.MAIN && !model.settings.isAlwaysActive()) {
                 name = "preview_main_sleep_480x640.png";
+            } else if (model.screen == HudModel.Screen.MAIN && model.accessibilityPrompt) {
+                name = "preview_accessibility_480x640.png";
+            } else if (model.screen == HudModel.Screen.MAIN && HudModel.Link.ERROR == model.link) {
+                name = "preview_error_480x640.png";
             } else if (model.screen == HudModel.Screen.EXTRAS) {
                 name = "preview_extras_480x640.png";
             } else if (model.screen == HudModel.Screen.OPTIONS) {
@@ -150,6 +154,10 @@ public final class VerifyHud {
             if (name.startsWith("preview_glasses_r08")) {
                 draw(HudLayout.build(model, 480, 480, metrics), 480, 480,
                         new File(dir, "preview_main_480x480.png"));
+            }
+            if (name.startsWith("preview_accessibility")) {
+                draw(HudLayout.build(model, 480, 480, metrics), 480, 480,
+                        new File(dir, "preview_accessibility_480x480.png"));
             }
         }
     }
@@ -184,6 +192,14 @@ public final class VerifyHud {
         boolean pill = item.id == HudLayout.ID_MODE_PILL_BOX;
         boolean button = item.id == HudLayout.ID_CONNECT_BOX || item.id == HudLayout.ID_GUIDE_BOX;
         int radius = pill ? item.height() / 2 : Math.min(14, item.height() / 3);
+        if (item.id == HudLayout.ID_ACCESS_BOX) {
+            g.setColor(new Color(0x2E2410));
+            g.fillRoundRect(item.left, item.top, item.width(), item.height(), radius, radius);
+            g.setColor(new Color(0xFFC46B));
+            g.setStroke(new BasicStroke(2.5f));
+            g.drawRoundRect(item.left + 1, item.top + 1, item.width() - 2, item.height() - 2, radius, radius);
+            return;
+        }
         if (button) {
             boolean disconnect = item.id == HudLayout.ID_CONNECT_BOX && item.selected == false
                     && item.bottom - item.top > 0 && item.height() >= 56;
@@ -238,6 +254,10 @@ public final class VerifyHud {
             case HudLayout.ID_MESSAGE:
             case HudLayout.ID_HINT:
                 color = new Color(0x9A9AA6);
+                break;
+            case HudLayout.ID_ALERT:
+            case HudLayout.ID_ACCESS_TEXT:
+                color = new Color(0xFFC46B);
                 break;
             case HudLayout.ID_CONNECT_TEXT:
             case HudLayout.ID_GUIDE_TEXT:
@@ -313,6 +333,8 @@ public final class VerifyHud {
         models.add(main(HudModel.Link.CONNECTED, 12, true, false, false, true));
         models.add(main(HudModel.Link.CONNECTED, 82, false, true, false, true));
         models.add(main(HudModel.Link.ERROR, -1, false, false, false, true));
+        models.add(errorWithReason());
+        models.add(needsAccessibility());
         models.add(main(HudModel.Link.CONNECTED, 82, false, false, true, true));
         models.add(main(HudModel.Link.CONNECTED, 82, false, false, false, false));
         models.add(options());
@@ -377,8 +399,7 @@ public final class VerifyHud {
         return model;
     }
 
-    private static HudModel guide() {
-        HudModel model = new HudModel();
+    private static HudModel guide() {        HudModel model = new HudModel();
         model.screen = HudModel.Screen.GUIDE;
         model.title = "접근성 켜기";
         model.guideLines = new String[]{
@@ -387,6 +408,22 @@ public final class VerifyHud {
                 "한 번만 하면 됩니다."
         };
         model.focusAction = "guide";
+        return model;
+    }
+
+    /** 연결 오류 + 사유(반지 못 찾음 — 폰 QRing 연결 해제). */
+    private static HudModel errorWithReason() {
+        HudModel model = main(HudModel.Link.ERROR, -1, false, false, false, true);
+        model.linkDetail = "반지 못 찾음 — 폰 QRing 연결 해제";
+        return model;
+    }
+
+    /** 접근성이 꺼져 있어 '접근성 켜기 (설정 열기)' 버튼이 뜬 화면. */
+    private static HudModel needsAccessibility() {
+        HudModel model = main(HudModel.Link.DISCONNECTED, -1, false, false, false, true);
+        model.accessibilityPrompt = true;
+        model.message = "접근성만 켜면 반지 조작이 됩니다";
+        model.messageAction = HudLayout.ACTION_ACCESSIBILITY;
         return model;
     }
 }

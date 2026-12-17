@@ -65,6 +65,8 @@ public final class MainActivity extends Activity implements HudView.Listener, Ri
     private int optionSlot = 3;
     private int guideKind = GUIDE_ACCESSIBILITY;
     private boolean pendingFlush;
+    private boolean accessibilityPrompted;
+    private boolean pendingConnectAfterAccessibility;
     private int downKey = KeyEvent.KEYCODE_UNKNOWN;
     private long downAt;
     private long lastBackAt;
@@ -112,11 +114,20 @@ public final class MainActivity extends Activity implements HudView.Listener, Ri
         super.onResume();
         hub.addObserver(this);
         router = new GestureRouter(hub.settings());
-        if (screen == HudModel.Screen.GUIDE && guideKind == GUIDE_ACCESSIBILITY
-                && isAccessibilityEnabled()) {
-            screen = HudModel.Screen.MAIN;
-            focusAction = HudLayout.ACTION_CONNECT;
-            hub.setMessage("접근성 켜짐 — 연결을 누르세요");
+        // 설정에서 돌아오면 접근성 상태를 바로 다시 본다 — 켰으면 버튼이 사라지고 연결이 이어진다.
+        if (isAccessibilityEnabled()) {
+            accessibilityPrompted = false;
+            if (screen == HudModel.Screen.GUIDE && guideKind == GUIDE_ACCESSIBILITY) {
+                screen = HudModel.Screen.MAIN;
+                focusAction = HudLayout.ACTION_CONNECT;
+                hub.setMessage("접근성 켜짐 — 연결을 누르세요");
+            }
+            if (pendingConnectAfterAccessibility) {
+                pendingConnectAfterAccessibility = false;
+                if (!busyWithRing()) {
+                    connectNow();
+                }
+            }
         }
         render();
     }
@@ -131,13 +142,25 @@ public final class MainActivity extends Activity implements HudView.Listener, Ri
 
     @Override
     public void onHubChanged() {
-        runOnUiThread(this::render);
+        runOnUiThread(() -> {
+            if (screen == HudModel.Screen.MAIN && accessibilityPrompted && isAccessibilityEnabled()) {
+                // 접근성이 켜지면 안내 버튼을 즉시 지운다(셸 자동 복구 등으로 켜진 경우 포함).
+                accessibilityPrompted = false;
+                hub.setMessage("접근성 켜짐 — 이제 반지로 조작할 수 있습니다");
+                return;
+            }
+            render();
+        });
     }
 
     private HudModel buildModel() {
         HudModel model = new HudModel();
         model.screen = screen;
         model.link = convert(hub.state());
+        if (model.link == HudModel.Link.ERROR) {
+            // "연결 오류" 만 띄우지 않고, 왜 안 되는지(권한·미발견·서비스 없음)를 함께 보여 준다.
+            model.linkDetail = hub.detail() == null ? "" : hub.detail();
+        }
         model.battery = hub.settings().isBatteryInStatus() ? hub.battery() : -1;
         model.charging = hub.charging();
         model.settings = hub.settings();
@@ -150,6 +173,19 @@ public final class MainActivity extends Activity implements HudView.Listener, Ri
             message = hub.healthText();
         }
         model.message = message == null ? "" : message;
+
+        // 접근성이 꺼져 있으면 메인 화면에 큰 '접근성 켜기' 버튼을 띄운다(누르면 설정이 열린다).
+        if (screen == HudModel.Screen.MAIN && !isAccessibilityEnabled()) {
+            accessibilityPrompted = true;
+            model.accessibilityPrompt = true;
+            if (model.link != HudModel.Link.ERROR) {
+                // 오류 사유 줄을 눌렀을 때 설정이 열리면 헷갈리므로 오류일 때는 붙이지 않는다.
+                model.messageAction = HudLayout.ACTION_ACCESSIBILITY;
+                if (model.message.isEmpty()) {
+                    model.message = "접근성만 켜면 반지 조작이 됩니다";
+                }
+            }
+        }
 
         switch (screen) {
             case OPTIONS:
@@ -258,6 +294,8 @@ public final class MainActivity extends Activity implements HudView.Listener, Ri
             render();
         } else if (HudLayout.ACTION_EXTRAS.equals(action)) {
             openScreen(HudModel.Screen.EXTRAS);
+        } else if (HudLayout.ACTION_ACCESSIBILITY.equals(action)) {
+            openAccessibilitySettings();
         } else if (HudLayout.ACTION_GUIDE.equals(action)) {
             openGuideSettings();
         } else if (action.startsWith(HudLayout.PREFIX_ROW)) {
@@ -339,9 +377,7 @@ public final class MainActivity extends Activity implements HudView.Listener, Ri
     }
 
     private void toggleConnect() {
-        RingBle.State state = hub.state();
-        if (state == RingBle.State.CONNECTED || state == RingBle.State.CONNECTING
-                || state == RingBle.State.SCANNING) {
+        if (busyWithRing()) {
             hub.disconnect();
             stopService(new Intent(this, RingKeepAliveService.class));
             hub.setMessage("연결 해제");
@@ -354,19 +390,46 @@ public final class MainActivity extends Activity implements HudView.Listener, Ri
         if (!ensureBluetoothOn()) {
             return;
         }
-        hub.connect();
-        startService(new Intent(this, RingKeepAliveService.class));
+        connectNow();
         if (!isAccessibilityEnabled()) {
+            accessibilityPrompted = true;
             guideKind = GUIDE_ACCESSIBILITY;
             screen = HudModel.Screen.GUIDE;
             focusAction = HudLayout.ACTION_GUIDE;
             hub.setMessage("접근성만 켜면 반지 조작이 됩니다");
-            render();
-        } else {
-            hub.setMessage("반지에 연결합니다");
         }
-        requestBatteryOptimizationOnce();
         render();
+    }
+
+    private boolean busyWithRing() {
+        RingBle.State state = hub.state();
+        return state == RingBle.State.CONNECTED || state == RingBle.State.CONNECTING
+                || state == RingBle.State.SCANNING;
+    }
+
+    /** 반지 연결만 담당한다(접근성 안내 화면과 분리). */
+    private void connectNow() {
+        hub.connect();
+        startService(new Intent(this, RingKeepAliveService.class));
+        hub.setMessage("반지에 연결합니다");
+        requestBatteryOptimizationOnce();
+    }
+
+    /**
+     * 접근성 설정을 바로 연다. 안드로이드 보안상 앱이 대신 켜 줄 수는 없고(셸 권한이 있으면
+     * AccessibilityFixer 가 조용히 시도), 사용자가 켜고 돌아오면 onResume 이 버튼을 지우고
+     * 반지 연결을 이어 간다.
+     */
+    private void openAccessibilitySettings() {
+        accessibilityPrompted = true;
+        guideKind = GUIDE_ACCESSIBILITY;
+        if (!busyWithRing()) {
+            pendingConnectAfterAccessibility = true;
+        }
+        screen = HudModel.Screen.GUIDE;
+        focusAction = HudLayout.ACTION_GUIDE;
+        render();
+        openGuideSettings();
     }
 
     private void openGuideSettings() {

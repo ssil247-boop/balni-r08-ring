@@ -21,6 +21,12 @@ public final class HudLayout {
     public static final int ID_EXTRAS_LABEL = 21;
     public static final int ID_EXTRAS_VALUE = 22;
     public static final int ID_MESSAGE = 30;
+    /** 연결 오류 사유 줄 — 경고색으로 그린다. */
+    public static final int ID_ALERT = 31;
+    /** 한 줄 안내를 누를 수 있게 덮는 상자. */
+    public static final int ID_MESSAGE_BOX = 32;
+    public static final int ID_ACCESS_BOX = 33;
+    public static final int ID_ACCESS_TEXT = 34;
     public static final int ID_TITLE = 40;
     public static final int ID_HINT = 60;
     public static final int ID_ROW_BOX = 100;
@@ -34,6 +40,7 @@ public final class HudLayout {
     public static final int ID_GUIDE_LINE = 410;
 
     public static final String ACTION_CONNECT = "connect";
+    public static final String ACTION_ACCESSIBILITY = "a11y";
     public static final String ACTION_SWITCH = "switch";
     public static final String ACTION_EXTRAS = "extras";
     public static final String ACTION_GUIDE = "guide";
@@ -74,6 +81,7 @@ public final class HudLayout {
         int rowGap = clamp(gap / 2, 3, 8);
         int statusH = clamp(Math.round(h * 0.075f), 32, 52);
         int btnH = clamp(Math.round(h * 0.145f), 56, 100);
+        int accessH = clamp(Math.round(h * 0.075f), 30, 48);
         int switchH = clamp(Math.round(h * 0.090f), 36, 62);
         int extrasH = clamp(Math.round(h * 0.085f), 34, 58);
         int msgH = clamp(Math.round(h * 0.048f), 20, 32);
@@ -81,6 +89,7 @@ public final class HudLayout {
         int statusSize = clamp(Math.round(h * 0.043f), 16, 28);
         int btnSize = clamp(Math.round(h * 0.062f), 24, 42);
         int labelSize = clamp(Math.round(h * 0.038f), 14, 26);
+        int accessSize = clamp(Math.round(h * 0.032f), 13, 22);
         int rowSize = clamp(Math.round(h * 0.034f), 13, 23);
         int msgSize = clamp(Math.round(h * 0.030f), 11, 20);
 
@@ -92,13 +101,25 @@ public final class HudLayout {
         addStatus(model, scene, tm, contentLeft, y, contentRight, statusH, statusSize);
         y += statusH + gap;
 
-        String connectLabel = model.link == HudModel.Link.CONNECTED ? "해제" : "연결";
+        String connectLabel = model.link == HudModel.Link.CONNECTED ? "해제"
+                : model.link == HudModel.Link.ERROR ? "다시 시도" : "연결";
         scene.items.add(HudItem.box(ID_CONNECT_BOX, contentLeft, y, contentRight, y + btnH,
                 ACTION_CONNECT, ACTION_CONNECT.equals(model.focusAction), false));
         scene.items.add(HudItem.text(ID_CONNECT_TEXT, contentLeft, y, contentRight, y + btnH,
                 connectLabel, btnSize, true, HudItem.ALIGN_CENTER, false));
         focusable(scene, ID_CONNECT_BOX, ACTION_CONNECT, contentLeft, y);
         y += btnH + gap;
+
+        // 접근성이 꺼져 있으면 연결 버튼 바로 아래에 크게 띄운다. 누르면 설정이 열린다.
+        if (model.accessibilityPrompt) {
+            scene.items.add(HudItem.box(ID_ACCESS_BOX, contentLeft, y, contentRight, y + accessH,
+                    ACTION_ACCESSIBILITY, ACTION_ACCESSIBILITY.equals(model.focusAction), false));
+            scene.items.add(HudItem.text(ID_ACCESS_TEXT, contentLeft, y, contentRight, y + accessH,
+                    ellipsize("접근성 켜기 (설정 열기)", accessSize, true, contentRight - contentLeft, tm),
+                    accessSize, true, HudItem.ALIGN_CENTER, false));
+            focusable(scene, ID_ACCESS_BOX, ACTION_ACCESSIBILITY, contentLeft, y);
+            y += accessH + gap;
+        }
 
         addModeSwitch(model, scene, tm, contentLeft, y, contentRight, switchH, labelSize);
         y += switchH + gap;
@@ -107,11 +128,24 @@ public final class HudLayout {
         int msgTop = h - pad - msgH;
         int extrasTop = msgTop - gap - extrasH;
 
-        String message = model.message == null || model.message.isEmpty()
-                ? "스와이프 이동 · 2터치 뒤로" : model.message;
-        scene.items.add(HudItem.text(ID_MESSAGE, contentLeft, msgTop, contentRight, msgTop + msgH,
+        String message;
+        int messageId = ID_MESSAGE;
+        if (model.link == HudModel.Link.ERROR) {
+            // "연결 오류" 만으로는 뭘 고쳐야 할지 알 수 없다. 사유를 그대로 보여 준다.
+            String detail = model.linkDetail == null ? "" : model.linkDetail.trim();
+            message = detail.isEmpty() ? "연결 오류 — 연결을 다시 눌러 주세요" : detail;
+            messageId = ID_ALERT;
+        } else {
+            message = model.message == null || model.message.isEmpty()
+                    ? "스와이프 이동 · 2터치 뒤로" : model.message;
+        }
+        scene.items.add(HudItem.text(messageId, contentLeft, msgTop, contentRight, msgTop + msgH,
                 ellipsize(message, msgSize, false, contentRight - contentLeft, tm),
                 msgSize, false, HudItem.ALIGN_LEFT, false));
+        if (model.messageAction != null && !message.isEmpty()) {
+            scene.items.add(HudItem.box(ID_MESSAGE_BOX, contentLeft, msgTop, contentRight, msgTop + msgH,
+                    model.messageAction, false, false));
+        }
 
         scene.items.add(HudItem.box(ID_EXTRAS_BOX, contentLeft, extrasTop, contentRight, extrasTop + extrasH,
                 ACTION_EXTRAS, ACTION_EXTRAS.equals(model.focusAction), false));

@@ -50,6 +50,8 @@ public final class RingHub implements RingBle.Listener {
         charging = prefs.lastCharging();
         healthText = prefs.lastHealth();
         ble = new RingBle(context, this);
+        // 지난번에 붙었던 반지가 있으면 앱을 켜자마자 스캔 없이 그 주소로 먼저 붙어 본다.
+        ble.setTarget(prefs.lastAddress());
     }
 
     public Context context() {
@@ -179,6 +181,9 @@ public final class RingHub implements RingBle.Listener {
     public void onState(RingBle.State state, String detail) {
         this.state = state;
         this.detail = detail;
+        if (state == RingBle.State.CONNECTED) {
+            prefs.saveAddress(ble.address());
+        }
         notifyObservers();
     }
 

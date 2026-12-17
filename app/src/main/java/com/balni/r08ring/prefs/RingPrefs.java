@@ -17,6 +17,7 @@ public final class RingPrefs {
     private static final String KEY_LAST_CHARGING = "last_charging";
     private static final String KEY_LAST_HEALTH = "last_health";
     private static final String KEY_LAST_HEALTH_AT = "last_health_at";
+    private static final String KEY_LAST_ADDRESS = "last_ring_address";
 
     private final SharedPreferences prefs;
 
@@ -48,6 +49,18 @@ public final class RingPrefs {
 
     public void setWantConnected(boolean value) {
         prefs.edit().putBoolean(KEY_WANT_CONNECTED, value).apply();
+    }
+
+    /** 한 번이라도 붙었던 반지 주소. 앱을 다시 켜면 스캔 없이 이 주소로 먼저 붙어 본다. */
+    public String lastAddress() {
+        return prefs.getString(KEY_LAST_ADDRESS, "");
+    }
+
+    public void saveAddress(String address) {
+        if (address == null || address.isEmpty()) {
+            return;
+        }
+        prefs.edit().putString(KEY_LAST_ADDRESS, address).apply();
     }
 
     public int lastBattery() {

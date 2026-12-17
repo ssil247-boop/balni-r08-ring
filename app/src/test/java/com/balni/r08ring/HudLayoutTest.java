@@ -15,6 +15,7 @@ import java.util.List;
 
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
+import static org.junit.Assert.assertNotNull;
 import static org.junit.Assert.assertTrue;
 
 /**
@@ -92,8 +93,7 @@ public class HudLayoutTest {
         return model;
     }
 
-    private HudModel guide() {
-        HudModel model = new HudModel();
+    private HudModel guide() {        HudModel model = new HudModel();
         model.screen = HudModel.Screen.GUIDE;
         model.title = "접근성 켜기";
         model.guideLines = new String[]{
@@ -104,8 +104,30 @@ public class HudLayoutTest {
         return model;
     }
 
-    // ------------------------------------------------------------ 검사
+    /** 연결 오류 + 사유(예: 반지 못 찾음 — 폰 QRing 연결 해제). */
+    private HudModel errorWithReason() {
+        HudModel model = main(HudModel.Link.ERROR, -1, false, false, false, true);
+        model.linkDetail = "반지 못 찾음 — 폰 QRing 연결 해제";
+        return model;
+    }
 
+    /** 접근성이 꺼져 있어 '접근성 켜기' 버튼이 뜬 메인 화면. */
+    private HudModel needsAccessibility() {
+        HudModel model = main(HudModel.Link.DISCONNECTED, -1, false, false, false, true);
+        model.accessibilityPrompt = true;
+        model.message = "접근성만 켜면 반지 조작이 됩니다";
+        model.messageAction = HudLayout.ACTION_ACCESSIBILITY;
+        return model;
+    }
+
+    /** 접근성 버튼과 오류 사유가 한 화면에 같이 뜰 때(가장 빡빡한 조합). */
+    private HudModel errorWithReasonAndAccessibility() {
+        HudModel model = errorWithReason();
+        model.accessibilityPrompt = true;
+        return model;
+    }
+
+    // ------------------------------------------------------------ 검사
     private List<HudModel> allModels() {
         List<HudModel> models = new ArrayList<>();
         models.add(main(HudModel.Link.DISCONNECTED, -1, false, false, false, true));
@@ -115,6 +137,9 @@ public class HudLayoutTest {
         models.add(main(HudModel.Link.CONNECTED, 12, true, false, false, true));
         models.add(main(HudModel.Link.CONNECTED, 100, false, true, false, true));
         models.add(main(HudModel.Link.ERROR, -1, false, false, false, true));
+        models.add(errorWithReason());
+        models.add(needsAccessibility());
+        models.add(errorWithReasonAndAccessibility());
         models.add(main(HudModel.Link.CONNECTED, 82, false, false, true, true));
         models.add(main(HudModel.Link.CONNECTED, 82, false, false, false, false));
         models.add(options());
@@ -192,6 +217,53 @@ public class HudLayoutTest {
         scene = HudLayout.build(model, 480, 640, metrics);
         assertTrue(scene.firstIndex <= scene.totalRows - scene.visibleRows);
         assertTrue(scene.find(HudLayout.ID_LIST_LABEL).text.length() > 0);
+    }
+
+    @Test
+    public void errorScreenShowsTheReasonNotJustConnectionError() {
+        for (int[] size : SIZES) {
+            HudModel model = errorWithReason();
+            HudScene scene = HudLayout.build(model, size[0], size[1], metrics);
+            HudItem status = scene.find(HudLayout.ID_STATUS);
+            assertEquals("연결 오류", status.text);
+            HudItem alert = scene.find(HudLayout.ID_ALERT);
+            assertNotNull("오류 사유 줄이 있어야 함", alert);
+            assertTrue("사유가 보여야 함: " + alert.text, alert.text.startsWith("반지 못 찾음"));
+            assertEquals("다시 시도", scene.find(HudLayout.ID_CONNECT_TEXT).text);
+        }
+    }
+
+    @Test
+    public void accessibilityPromptShowsBigButtonThatOpensSettings() {
+        for (int[] size : SIZES) {
+            HudModel model = needsAccessibility();
+            HudScene scene = HudLayout.build(model, size[0], size[1], metrics);
+            HudItem box = scene.find(HudLayout.ID_ACCESS_BOX);
+            assertNotNull("접근성 켜기 버튼", box);
+            assertEquals(HudLayout.ACTION_ACCESSIBILITY, box.action);
+            assertTrue("눈에 띄게 커야 함: " + size[1], box.height() >= 30);
+            HudItem text = scene.find(HudLayout.ID_ACCESS_TEXT);
+            assertTrue(text.text.contains("접근성"));
+            HudItem hit = scene.hitTest((box.left + box.right) / 2f, (box.top + box.bottom) / 2f);
+            assertTrue("버튼을 누르면 설정 열기 동작", hit != null
+                    && HudLayout.ACTION_ACCESSIBILITY.equals(hit.action));
+            // 버튼이 떠도 4개 터치 줄은 그대로 보여야 한다.
+            for (int i = 0; i < 4; i++) {
+                HudItem row = scene.find(HudLayout.ID_ROW_BOX + i);
+                assertTrue("'접근성 켜기' 버튼이 떠도 4줄 유지: " + size[1],
+                        row != null && row.height() >= 28);
+            }
+        }
+    }
+
+    @Test
+    public void messageLineIsTappableWhenItOffersSettings() {
+        HudScene scene = HudLayout.build(needsAccessibility(), 480, 640, metrics);
+        HudItem message = scene.find(HudLayout.ID_MESSAGE);
+        HudItem hit = scene.hitTest((message.left + message.right) / 2f,
+                (message.top + message.bottom) / 2f);
+        assertTrue("한 줄 안내도 누르면 설정이 열려야 함", hit != null
+                && HudLayout.ACTION_ACCESSIBILITY.equals(hit.action));
     }
 
     @Test

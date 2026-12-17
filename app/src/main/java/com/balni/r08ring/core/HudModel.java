@@ -13,6 +13,12 @@ public final class HudModel {
     public boolean charging;
     /** 상태줄 아래에 한 줄로 보여 줄 안내/진행 문구. 비어 있으면 기본 힌트. */
     public String message = "";
+    /** 연결 오류 등 상태의 자세한 사유. ERROR 일 때 한 줄 안내 자리에 그대로 보여 준다. */
+    public String linkDetail = "";
+    /** 한 줄 안내를 누르면 실행할 동작(없으면 null). */
+    public String messageAction;
+    /** 접근성이 꺼져 있을 때 연결 버튼 아래에 '접근성 켜기' 버튼을 띄운다. */
+    public boolean accessibilityPrompt;
     public RingSettings settings = RingSettings.defaults();
     public String[] slotLabels = {"선택 (확인)", "뒤로가기", "프롬프트 (Rokid AI)", "사진 찍기"};
     public String title = "";

@@ -1,14 +1,26 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
 
-    <!-- R08 반지는 BLE GATT(배터리·모드 설정)와 HID 키 입력 두 갈래로 연결된다. -->
+    <!-- 반지는 BLE GATT(배터리·모드 설정)와 HID 키 입력 두 갈래로 연결된다. BLE 가 없는 기기에
+         설치는 되지 않는다고 선언해 두면 블루투스 스택이 없는 기기에서 조용한 실패를 막을 수 있다. -->
+    <uses-feature android:name="android.hardware.bluetooth_le" android:required="true" />
+
+    <!-- Android 11 이하 호환 선언(설치 시 부여). -->
     <uses-permission android:name="android.permission.BLUETOOTH" android:maxSdkVersion="30" />
     <uses-permission android:name="android.permission.BLUETOOTH_ADMIN" android:maxSdkVersion="30" />
+
+    <!-- Android 12+ : 주변 기기 검색/연결. 이 앱은 스캔 결과로 위치를 계산하지 않으므로
+         neverForLocation 을 선언한다(구글 권장). 이 플래그로 걸러지는 것은 비콘 형식뿐이고,
+         R08 같은 일반 연결형 BLE 주변기기 스캔 결과에는 영향이 없다.
+         https://developer.android.com/develop/connectivity/bluetooth/bt-permissions -->
     <uses-permission
         android:name="android.permission.BLUETOOTH_SCAN"
         android:usesPermissionFlags="neverForLocation" />
     <uses-permission android:name="android.permission.BLUETOOTH_CONNECT" />
+
+    <!-- Android 11 이하에서는 BLE 스캔에 위치 권한이 필요하다(12+ 에서는 요구하지 않는다). -->
     <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" android:maxSdkVersion="30" />
+    <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" android:maxSdkVersion="30" />
 
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_CONNECTED_DEVICE" />

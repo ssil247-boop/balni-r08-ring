@@ -11,6 +11,7 @@ import android.bluetooth.BluetoothGattService;
 import android.bluetooth.BluetoothManager;
 import android.bluetooth.le.BluetoothLeScanner;
 import android.bluetooth.le.ScanCallback;
+import android.bluetooth.le.ScanRecord;
 import android.bluetooth.le.ScanResult;
 import android.bluetooth.le.ScanSettings;
 import android.content.BroadcastReceiver;
@@ -21,13 +22,17 @@ import android.content.pm.PackageManager;
 import android.os.Build;
 import android.os.Handler;
 import android.os.Looper;
+import android.os.ParcelUuid;
 import android.util.Log;
 
 import com.balni.r08ring.core.HealthMetric;
 import com.balni.r08ring.core.RingProtocol;
 
 import java.util.ArrayDeque;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.Queue;
+import java.util.Set;
 import java.util.UUID;
 
 /**
@@ -57,7 +62,20 @@ public final class RingBle {
     private static final UUID CCCD = UUID.fromString("00002902-0000-1000-8000-00805f9b34fb");
 
     private static final long SCAN_TIMEOUT_MS = 20_000L;
+    /** 기억한 주소로 바로 붙어 볼 때 기다리는 시간. 실패하면 페어링 기기 → 스캔 순으로 넘어간다. */
+    private static final long DIRECT_CONNECT_TIMEOUT_MS = 12_000L;
+    /** GATT 연결은 됐는데 서비스 탐색이 끝나지 않을 때. */
+    private static final long SERVICE_TIMEOUT_MS = 10_000L;
     private static final long BATTERY_POLL_MS = 180_000L;
+
+    // 화면에 그대로 띄우는 오류 사유. 무엇을 고쳐야 하는지까지 한 줄에 담는다.
+    static final String ERROR_SCAN_TIMEOUT = "반지 못 찾음 — 폰 QRing 연결 해제";
+    static final String ERROR_NO_RESPONSE = "반지 응답 없음 — 폰 QRing 연결 해제";
+    static final String ERROR_NO_SERVICE = "반지 서비스 미지원 — QRing 연결 해제";
+    static final String ERROR_NO_CHANNEL = "반지 채널 없음 — QRing 연결 해제";
+    static final String ERROR_PERMISSION = "블루투스 권한 필요";
+    static final String ERROR_BLUETOOTH_OFF = "블루투스를 켜 주세요";
+    static final String ERROR_NO_SCANNER = "블루투스 스캔을 쓸 수 없음";
     private static final long HEALTH_TIMEOUT_MS = 28_000L;
     private static final long HEALTH_STOP_DELAY_MS = 1_500L;
     private static final long[] RECONNECT_BACKOFF_MS = {1_000L, 2_000L, 5_000L, 10_000L, 30_000L};
@@ -77,6 +95,12 @@ public final class RingBle {
     private boolean started;
     private boolean wanted;
     private boolean scanning;
+    /** 이번 연결 시도에서 이미 해 본 단계(기억한 주소 / 페어링 기기). */
+    private boolean triedRemembered;
+    private boolean triedBonded;
+    private boolean gattConnected;
+    /** 반지 서비스가 없는 기기에 계속 붙는 무한 반복을 막는 카운터. */
+    private int serviceFailures;
     private boolean writing;
     private boolean notificationsReady;
     private int reconnectAttempt;
@@ -93,8 +117,27 @@ public final class RingBle {
             return;
         }
         stopScan();
-        listener.onState(State.ERROR, "반지를 찾지 못했습니다");
+        listener.onState(State.ERROR, ERROR_SCAN_TIMEOUT);
         scheduleReconnect();
+    };
+
+    /** 연결이 안 끝난 채 시간이 지나면 다음 단계(페어링 기기 → 스캔)로 넘어간다. */
+    private final Runnable connectGuard = () -> {
+        if (!wanted || isReady() || gattConnected) {
+            return;
+        }
+        disconnectGatt();
+        connectPreferred();
+    };
+
+    /** GATT 는 붙었는데 반지 서비스가 응답하지 않을 때. */
+    private final Runnable serviceGuard = () -> {
+        if (!wanted || isReady()) {
+            return;
+        }
+        listener.onState(State.ERROR, ERROR_NO_SERVICE);
+        disconnectGatt();
+        connectPreferred();
     };
 
     private final Runnable batteryPoll = () -> {
@@ -191,35 +234,149 @@ public final class RingBle {
         return deviceName;
     }
 
-    /** 연결 버튼: 저장된 반지가 있으면 바로, 없으면 스캔. */
+    /** 마지막으로 붙은(또는 붙으려는) 반지 주소. RingHub 가 저장해 다음 실행에 바로 쓴다. */
+    public String address() {
+        if (targetAddress != null && !targetAddress.isEmpty()) {
+            return targetAddress;
+        }
+        if (target == null) {
+            return null;
+        }
+        try {
+            return target.getAddress();
+        } catch (RuntimeException ignored) {
+            return null;
+        }
+    }
+
+    /**
+     * 연결 버튼. 스캔부터 하지 않고 ① 기억한 반지 주소 → ② 이미 페어링된 반지 → ③ 스캔
+     * 순으로 시도한다. 반지가 폰/안경에 이미 페어링돼 있으면 광고를 기다리지 않고 붙는다.
+     */
     public void connect() {
         start();
         wanted = true;
         reconnectAttempt = 0;
+        if (isReady()) {
+            listener.onState(State.CONNECTED, "연결됨");
+            return;
+        }
         if (!hasPermissions()) {
-            listener.onState(State.ERROR, "블루투스 권한이 필요합니다");
+            listener.onState(State.ERROR, ERROR_PERMISSION);
             return;
         }
         if (adapter == null || !adapter.isEnabled()) {
-            listener.onState(State.ERROR, "블루투스를 켜 주세요");
+            listener.onState(State.ERROR, ERROR_BLUETOOTH_OFF);
             return;
         }
-        if (targetAddress != null) {
-            BluetoothDevice saved = adapter.getRemoteDevice(targetAddress);
-            if (saved != null) {
-                target = saved;
-                if (saved.getBondState() == BluetoothDevice.BOND_BONDED) {
-                    connectGatt(saved);
-                    return;
+        triedRemembered = false;
+        triedBonded = false;
+        connectPreferred();
+    }
+
+    /** 기억한 주소 → 페어링된 반지 → 스캔. 각 단계는 실패하면 다음 단계로 넘어간다. */
+    private void connectPreferred() {
+        if (!triedRemembered && targetAddress != null && !targetAddress.isEmpty()) {
+            triedRemembered = true;
+            BluetoothDevice remembered = remoteDevice(targetAddress);
+            if (remembered != null) {
+                target = remembered;
+                if (deviceName == null || deviceName.isEmpty()) {
+                    deviceName = safeName(remembered);
                 }
+                connectGatt(remembered);
+                return;
+            }
+        }
+        if (!triedBonded) {
+            triedBonded = true;
+            BluetoothDevice bonded = findBondedRing();
+            if (bonded != null) {
+                Log.i(TAG, "이미 페어링된 반지로 바로 연결: " + safeName(bonded));
+                target = bonded;
+                targetAddress = safeAddress(bonded);
+                deviceName = safeName(bonded);
+                connectGatt(bonded);
+                return;
             }
         }
         startScan();
     }
 
+    /** 이미 페어링(본딩)된 기기 중 반지로 보이는 것을 고른다. 확실한 이름을 우선한다. */
+    private BluetoothDevice findBondedRing() {
+        if (adapter == null) {
+            return null;
+        }
+        Set<BluetoothDevice> bonded;
+        try {
+            bonded = adapter.getBondedDevices();
+        } catch (SecurityException exception) {
+            return null;
+        }
+        if (bonded == null || bonded.isEmpty()) {
+            return null;
+        }
+        BluetoothDevice best = null;
+        int bestRank = RingMatcher.RANK_NONE;
+        for (BluetoothDevice device : bonded) {
+            int rank = RingMatcher.rank(safeName(device));
+            if (rank > bestRank) {
+                bestRank = rank;
+                best = device;
+            }
+            if (bestRank == RingMatcher.RANK_STRONG) {
+                break;
+            }
+        }
+        return best;
+    }
+
+    private BluetoothDevice remoteDevice(String address) {
+        if (adapter == null || address == null || address.isEmpty()) {
+            return null;
+        }
+        try {
+            return adapter.getRemoteDevice(address);
+        } catch (IllegalArgumentException | SecurityException exception) {
+            return null;
+        }
+    }
+
+    private static String safeName(BluetoothDevice device) {
+        if (device == null) {
+            return null;
+        }
+        if (Build.VERSION.SDK_INT >= 30) {
+            try {
+                String alias = device.getAlias();
+                if (alias != null && !alias.isEmpty()) {
+                    return alias;
+                }
+            } catch (RuntimeException ignored) {
+                // 별명을 못 읽으면 원래 이름으로 넘어간다.
+            }
+        }
+        try {
+            return device.getName();
+        } catch (RuntimeException ignored) {
+            return null;
+        }
+    }
+
+    private static String safeAddress(BluetoothDevice device) {
+        try {
+            return device == null ? null : device.getAddress();
+        } catch (RuntimeException ignored) {
+            return null;
+        }
+    }
+
     public void disconnect() {
         wanted = false;
         reconnectAttempt = 0;
+        handler.removeCallbacks(connectGuard);
+        handler.removeCallbacks(serviceGuard);
         stopScan();
         disconnectGatt();
         listener.onState(State.DISCONNECTED, "연결 해제");
@@ -274,7 +431,7 @@ public final class RingBle {
         }
         scanner = adapter.getBluetoothLeScanner();
         if (scanner == null) {
-            listener.onState(State.ERROR, "블루투스 스캔을 쓸 수 없습니다");
+            listener.onState(State.ERROR, ERROR_NO_SCANNER);
             return;
         }
         scanning = true;
@@ -286,7 +443,7 @@ public final class RingBle {
             scanner.startScan(null, settings, scanCallback);
         } catch (SecurityException exception) {
             scanning = false;
-            listener.onState(State.ERROR, "블루투스 권한이 필요합니다");
+            listener.onState(State.ERROR, ERROR_PERMISSION);
             return;
         }
         handler.postDelayed(scanTimeout, SCAN_TIMEOUT_MS);
@@ -308,17 +465,24 @@ public final class RingBle {
         @Override
         public void onScanResult(int callbackType, ScanResult result) {
             BluetoothDevice device = result.getDevice();
-            String name = result.getScanRecord() != null ? result.getScanRecord().getDeviceName() : null;
-            if (name == null) {
-                name = device.getName();
-            }
-            if (!looksLikeRing(name)) {
+            if (device == null) {
                 return;
             }
-            deviceName = name;
+            ScanRecord record = result.getScanRecord();
+            String name = record != null ? record.getDeviceName() : null;
+            if (name == null || name.isEmpty()) {
+                name = safeName(device);
+            }
+            List<UUID> uuids = serviceUuids(record);
+            if (!RingMatcher.isRing(RingMatcher.advertisesControlService(uuids), name)) {
+                return;
+            }
             stopScan();
+            handler.removeCallbacks(connectGuard);
+            handler.removeCallbacks(serviceGuard);
+            deviceName = name == null ? "" : name;
             target = device;
-            targetAddress = device.getAddress();
+            targetAddress = safeAddress(device);
             listener.onState(State.CONNECTING, "연결 중…");
             if (device.getBondState() != BluetoothDevice.BOND_BONDED) {
                 try {
@@ -326,6 +490,8 @@ public final class RingBle {
                 } catch (SecurityException ignored) {
                     // 권한이 풀리면 아래 연결 시도에서 다시 안내한다.
                 }
+                // 본딩이 끝나면 bondReceiver 가 connectGatt 를 부른다. 응답이 없으면 다시 찾는다.
+                handler.postDelayed(connectGuard, DIRECT_CONNECT_TIMEOUT_MS);
             } else {
                 connectGatt(device);
             }
@@ -334,33 +500,61 @@ public final class RingBle {
         @Override
         public void onScanFailed(int errorCode) {
             scanning = false;
-            listener.onState(State.ERROR, "스캔 실패(" + errorCode + ")");
+            listener.onState(State.ERROR, "스캔 실패(" + errorCode + ") — 블루투스 껐다 켜기");
         }
     };
 
-    static boolean looksLikeRing(String name) {
-        return name != null && name.toUpperCase(java.util.Locale.US).startsWith("R08");
+    /** 광고에 실린 서비스 UUID(목록·서비스 데이터 키)를 모은다. */
+    private static List<UUID> serviceUuids(ScanRecord record) {
+        List<UUID> result = new ArrayList<>();
+        if (record == null) {
+            return result;
+        }
+        List<ParcelUuid> advertised = record.getServiceUuids();
+        if (advertised != null) {
+            for (ParcelUuid parcel : advertised) {
+                if (parcel != null) {
+                    result.add(parcel.getUuid());
+                }
+            }
+        }
+        java.util.Map<ParcelUuid, byte[]> data = record.getServiceData();
+        if (data != null) {
+            for (ParcelUuid parcel : data.keySet()) {
+                if (parcel != null) {
+                    result.add(parcel.getUuid());
+                }
+            }
+        }
+        return result;
     }
 
     // ------------------------------------------------------------ GATT
 
     private void connectGatt(BluetoothDevice device) {
         if (!hasPermissions()) {
-            listener.onState(State.ERROR, "블루투스 권한이 필요합니다");
+            listener.onState(State.ERROR, ERROR_PERMISSION);
+            return;
+        }
+        if (device == null) {
+            startScan();
             return;
         }
         disconnectGatt();
         listener.onState(State.CONNECTING, "연결 중…");
+        handler.removeCallbacks(connectGuard);
+        handler.postDelayed(connectGuard, DIRECT_CONNECT_TIMEOUT_MS);
         try {
             gatt = device.connectGatt(context, false, gattCallback, BluetoothDevice.TRANSPORT_LE);
         } catch (SecurityException exception) {
-            listener.onState(State.ERROR, "블루투스 권한이 필요합니다");
+            listener.onState(State.ERROR, ERROR_PERMISSION);
         }
     }
 
     private void disconnectGatt() {
         notificationsReady = false;
         writing = false;
+        gattConnected = false;
         writes.clear();
         handler.removeCallbacks(batteryPoll);
         if (gatt != null) {
@@ -381,6 +575,10 @@ public final class RingBle {
         public void onConnectionStateChange(BluetoothGatt g, int status, int newState) {
             if (newState == BluetoothGatt.STATE_CONNECTED) {
                 reconnectAttempt = 0;
+                gattConnected = true;
+                handler.removeCallbacks(connectGuard);
+                handler.removeCallbacks(serviceGuard);
+                handler.postDelayed(serviceGuard, SERVICE_TIMEOUT_MS);
                 try {
                     g.discoverServices();
                 } catch (RuntimeException ignored) {
@@ -388,7 +586,15 @@ public final class RingBle {
                 }
             } else if (newState == BluetoothGatt.STATE_DISCONNECTED) {
                 notificationsReady = false;
-                listener.onState(State.DISCONNECTED, "연결 끊김");
+                gattConnected = false;
+                handler.removeCallbacks(connectGuard);
+                handler.removeCallbacks(serviceGuard);
+                if (status != BluetoothGatt.GATT_SUCCESS && wanted) {
+                    // 연결 시도 자체가 실패(133 등). 화면에 사유를 남기고 다음 단계로 넘어간다.
+                    listener.onState(State.ERROR, ERROR_NO_RESPONSE);
+                } else {
+                    listener.onState(State.DISCONNECTED, "연결 끊김");
+                }
                 if (wanted) {
                     scheduleReconnect();
                 }
@@ -399,13 +605,29 @@ public final class RingBle {
         public void onServicesDiscovered(BluetoothGatt g, int status) {
             BluetoothGattService service = g.getService(CONTROL_SERVICE);
             if (service == null) {
-                listener.onState(State.ERROR, "반지 서비스를 찾지 못했습니다");
+                // 반지가 아닌 기기에 붙었을 수 있다. 기억한 주소를 버리고 다시 찾는다.
+                serviceFailures++;
+                targetAddress = null;
+                target = null;
+                listener.onState(State.ERROR, ERROR_NO_SERVICE);
+                disconnectGatt();
+                if (serviceFailures < 3) {
+                    triedRemembered = true;
+                    triedBonded = true;
+                    startScan();
+                } else {
+                    // 같은 기기에 몇 번 붙었다 떨어지기를 반복하지 않는다.
+                    serviceFailures = 0;
+                    scheduleReconnect();
+                }
                 return;
             }
             writeChar = service.getCharacteristic(CONTROL_WRITE);
             notifyChar = service.getCharacteristic(CONTROL_NOTIFY);
             if (writeChar == null || notifyChar == null) {
-                listener.onState(State.ERROR, "반지 채널을 찾지 못했습니다");
+                listener.onState(State.ERROR, ERROR_NO_CHANNEL);
+                disconnectGatt();
+                scheduleReconnect();
                 return;
             }
             try {
@@ -418,7 +640,7 @@ public final class RingBle {
                     onNotificationsReady();
                 }
             } catch (SecurityException exception) {
-                listener.onState(State.ERROR, "블루투스 권한이 필요합니다");
+                listener.onState(State.ERROR, ERROR_PERMISSION);
             }
         }
 
@@ -446,6 +668,9 @@ public final class RingBle {
 
     private void onNotificationsReady() {
         notificationsReady = true;
+        serviceFailures = 0;
+        handler.removeCallbacks(connectGuard);
+        handler.removeCallbacks(serviceGuard);
         listener.onState(State.CONNECTED, "연결됨");
         if (inputEnabled) {
             applyAppType(appType);
@@ -465,11 +690,9 @@ public final class RingBle {
             if (!wanted) {
                 return;
             }
-            if (target != null) {
-                connectGatt(target);
-            } else {
-                startScan();
-            }
+            triedRemembered = false;
+            triedBonded = false;
+            connectPreferred();
         }, delay);
     }
 
@@ -503,7 +726,7 @@ public final class RingBle {
             }
         } catch (SecurityException exception) {
             writing = false;
-            listener.onState(State.ERROR, "블루투스 권한이 필요합니다");
+            listener.onState(State.ERROR, ERROR_PERMISSION);
         } catch (RuntimeException exception) {
             writing = false;
             Log.w(TAG, "write failed", exception);
