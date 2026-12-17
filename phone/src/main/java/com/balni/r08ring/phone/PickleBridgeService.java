@@ -5,8 +5,11 @@ import android.app.NotificationChannel;
 import android.app.NotificationManager;
 import android.app.PendingIntent;
 import android.app.Service;
+import android.bluetooth.BluetoothAdapter;
+import android.content.BroadcastReceiver;
 import android.content.Context;
 import android.content.Intent;
+import android.content.IntentFilter;
 import android.content.pm.PackageManager;
 import android.os.Build;
 import android.os.Handler;
@@ -44,6 +47,26 @@ public final class PickleBridgeService extends Service implements BridgeServer.L
     private BridgeServer server;
     private BridgePrefs prefs;
 
+    /**
+     * 블루투스를 껐다 켜면 SPP 서버 소켓이 죽는다 — 다시 열어 준다(앱을 다시 열지 않아도 되게).
+     */
+    private final BroadcastReceiver bluetoothState = new BroadcastReceiver() {
+        @Override
+        public void onReceive(Context context, Intent intent) {
+            if (intent == null) {
+                return;
+            }
+            int state = intent.getIntExtra(BluetoothAdapter.EXTRA_STATE, BluetoothAdapter.ERROR);
+            if (state == BluetoothAdapter.STATE_ON) {
+                openServer();
+            } else if (state == BluetoothAdapter.STATE_TURNING_OFF || state == BluetoothAdapter.STATE_OFF) {
+                if (server != null) {
+                    server.stop();
+                }
+            }
+        }
+    };
+
     public static void start(Context context) {
         Intent intent = new Intent(context, PickleBridgeService.class);
         try {
@@ -76,8 +99,27 @@ public final class PickleBridgeService extends Service implements BridgeServer.L
             return;
         }
         running = true;
+        openServer();
+        IntentFilter filter = new IntentFilter(BluetoothAdapter.ACTION_STATE_CHANGED);
+        if (Build.VERSION.SDK_INT >= 33) {
+            registerReceiver(bluetoothState, filter, Context.RECEIVER_NOT_EXPORTED);
+        } else {
+            registerReceiver(bluetoothState, filter);
+        }
+    }
+
+    /** 서버 소켓을 (다시) 연다. */
+    private void openServer() {
+        if (server != null) {
+            server.stop();
+            server = null;
+        }
         server = new BridgeServer(this, this);
         server.start();
+        if (!server.isRunning()) {
+            Log.w(TAG, "SPP 서버가 아직 안 열렸습니다 — 블루투스가 켜지면 다시 시도합니다");
+        }
+        updateNotification();
     }
 
     @Override
@@ -93,6 +135,11 @@ public final class PickleBridgeService extends Service implements BridgeServer.L
     @Override
     public void onDestroy() {
         running = false;
+        try {
+            unregisterReceiver(bluetoothState);
+        } catch (RuntimeException ignored) {
+            // 등록 전이거나 이미 해제
+        }
         if (server != null) {
             server.stop();
             server = null;

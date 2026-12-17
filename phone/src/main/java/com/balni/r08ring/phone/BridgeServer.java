@@ -54,6 +54,11 @@ public final class BridgeServer {
         this.listener = listener;
     }
 
+    /** 서버 소켓이 실제로 열려 있는지(블루투스가 꺼져 있으면 false). */
+    public boolean isRunning() {
+        return running && (insecureServer != null || secureServer != null);
+    }
+
     public int clientCount() {
         return sessions.size();
     }
