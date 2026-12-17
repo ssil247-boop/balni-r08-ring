@@ -311,7 +311,7 @@ public final class VerifyHud {
         models.add(main(HudModel.Link.SCANNING, -1, false, false, false, true));
         models.add(main(HudModel.Link.CONNECTING, -1, false, false, false, true));
         models.add(main(HudModel.Link.CONNECTED, 12, true, false, false, true));
-        models.add(main(HudModel.Link.CONNECTED, 100, false, true, false, true));
+        models.add(main(HudModel.Link.CONNECTED, 82, false, true, false, true));
         models.add(main(HudModel.Link.ERROR, -1, false, false, false, true));
         models.add(main(HudModel.Link.CONNECTED, 82, false, false, true, true));
         models.add(main(HudModel.Link.CONNECTED, 82, false, false, false, false));

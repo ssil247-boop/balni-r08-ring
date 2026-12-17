@@ -28,7 +28,8 @@ APPS/480x480                 글자  9개 · 겹침 0 · 넘침 0 · 화면밖 0
 GUIDE/480x480                글자  5개 · 겹침 0 · 넘침 0 · 화면밖 0 OK
 미리보기 저장: docs/preview_glasses_r08.png
 미리보기 저장: docs/preview_main_480x480.png
-미리보기 저장: docs/preview_main_sleep_480x640.png
+미리보기 저장: docs/preview_glasses_r08.png
+미리보기 저장: docs/preview_main_480x480.png
 미리보기 저장: docs/preview_options_480x640.png
 미리보기 저장: docs/preview_extras_480x640.png
 미리보기 저장: docs/preview_apps_480x640.png
