@@ -1,5 +1,55 @@
 # 변경 기록
 
+## 1.7 (2026-12-17)
+
+사용자 보고 — **"링앱은 왜 자꾸 앱에서 나오면 링이 작동이 안되는것 같지?"**, 확인 결과 **"소리도 안나"**.
+
+원인은 `service/MediaGuard` 였습니다. 화면이 꺼져 있거나 키가 미디어 세션으로 라우팅되면 반지의
+`KEYCODE_MEDIA_PLAY_PAUSE` / `KEYCODE_MEDIA_NEXT` / `KEYCODE_MEDIA_PREVIOUS` 가 접근성 서비스가 아니라
+**미디어 세션 콜백**으로 갑니다. 그 콜백이 `return enabled;` 한 줄로 키를 **그냥 삼켰습니다** —
+접근성 서비스로 넘기지 않았으므로 제스처도, 확인음도 없었습니다(앱 밖에서만).
+
+### 1. 미디어 세션 → 접근성 서비스 키 포워딩 (`service/MediaGuard`, `service/RingA11yService`)
+- `MediaGuard.Listener`(`boolean onMediaKey(KeyEvent)`)를 두고, `onMediaButtonEvent` 에서
+  `Intent.EXTRA_KEY_EVENT` 를 꺼내 `RingA11yService.handleMediaButtonKey(KeyEvent)` 로 넘깁니다.
+  돌려받은 값이 곧 "이 키를 우리가 가져갈지" 입니다.
+- `PlaybackState` 에 **ACTION_PLAY·PAUSE·PLAY_PAUSE·SKIP_TO_NEXT·SKIP_TO_PREVIOUS·STOP** 액션을 명시하고
+  상태를 `STATE_PAUSED` 로 두었습니다. 액션이 비어 있거나 세션이 재생 상태로 보이지 않으면 안드로이드가
+  반지 키를 다른 앱으로 보낼 수 있습니다.
+- `RingA11yService.handleMediaButtonKey()` — 앱 화면이 앞이면 Activity 에 맡기고 삼키기만,
+  절전이면 '뚜' 소리만, 그 밖에는 `KeyGesture` → `GestureRouter` → `RingSound` 로 정상 실행합니다.
+- 제스처 실행부를 `runGesture()` 하나로 모아 앱 안(Activity)·밖(접근성)이 같은 표(`SoundPlan`)를 씁니다.
+
+### 2. 두 길이 같은 누름을 두 번 실행하지 않게 — `core/MediaKeyRelay` (신규, 순수 클래스)
+- 접근성 서비스(`onKeyEvent`)와 미디어 세션(`onMediaButtonEvent`)이 **같은 누름**을 모두 받을 수 있어,
+  그대로 이으면 앱 밖에서 '두 칸'이 됩니다. **60ms**(`SAME_KEY_MS`, `KeyDebounce` 와 같은 값) 안에 같은 키를
+  다른 길이 처리했으면 실행하지 않습니다.
+  - 접근성 쪽이 먼저 처리 → 미디어 세션은 `DUPLICATE`, 그 키의 UP 은 `SWALLOW`(60ms 를 넘겨 도착해도 실행 금지).
+  - 미디어 세션 쪽이 먼저 처리 → 접근성 쪽 `onKeyEvent` 도 같은 창에서 삼킵니다.
+- 미디어 세션은 `ACTION_DOWN` 만 주고 UP 을 주지 않는 경우가 있어, DOWN 을 기억했다가 **640ms**
+  (`SETTLE_MS = HOLD_MS + 120`) 뒤 짧은 탭·스와이프로 확정합니다. 그 뒤 **1.5초**(`LATE_UP_MS`) 안에
+  늦게 오는 UP 은 버립니다. 반복 DOWN(`repeatCount > 0`)이 `HOLD_MS` 를 넘기면 길게 누르기로 확정합니다.
+
+### 3. 앱 밖 입력 판정 강화 (`InputPolicy` 유지 + 보강)
+- `RingA11yService.isRingDevice()` — `InputPolicy` 가 거부해도 `RingPrefs.wantConnected()` 이면서
+  `KeyMap.isMediaKey()` 인 키는 받습니다. BLE 가 잠깐 끊겨 재연결 중이어도 반지는 HID 로 붙어 있을 수 있습니다.
+- `handleMediaButtonKey()` 도 같은 규칙입니다. 반대로 사용자가 **해제**를 눌러 `wantConnected() == false` 이면
+  미디어 세션 콜백이 `false` 를 돌려주어 키를 **시스템(음악 앱·헤드셋)에 그대로 통과**시킵니다.
+  (전에는 가드가 켜져 있으면 무엇이든 삼켰습니다.)
+
+### 4. 테스트·시뮬레이션
+- 신규 `MediaKeyRelayTest` **14개**: 미디어 세션 단독 탭·스와이프, UP 없이 DOWN 만 왔을 때 확정,
+  반복 DOWN 홀드, 접근성/미디어 두 경로가 겹칠 때 1회, 60ms 경계, reset.
+- `StressSimulationTest` 에 **포워딩 20 시나리오** 추가(총 **160가지**, 실패 0건).
+- **두 길 무작위 검사**: 200스트림 × 25누름 = **5,000누름**을 접근성 먼저/미디어 먼저/미디어만/
+  DOWN 만/접근성만 다섯 방식으로 섞어 흘려보내 **"한 누름은 정확히 한 번만 실행" 위반 0회**.
+- 단위 테스트 합계 **189개**(`:app` 162 + `:spp` 27) 전부 통과.
+
+### 배포
+- `versionCode 8` / `versionName 1.7`, release APK 는 이전과 같은 debug 키로 서명(덮어쓰기 설치 가능).
+- `main` 푸시, `apk-latest` 릴리스 교체(`balni-r08-ring-1.7.apk`, `balni-r08-phone-bridge-1.4.apk`,
+  `sha256.txt`).
+
 ## 1.6 (2026-12-17)
 
 사용자 요청 — **"링앱도 전보단 터치가 먹지만 아직도 와리가리해. 그리고 터치음도 좀 더 부드럽게해.
