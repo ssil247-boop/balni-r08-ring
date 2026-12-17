@@ -77,4 +77,17 @@ public class RingMatcherTest {
         assertTrue(RingMatcher.looksLikeRingName("R 0 8"));
         assertEquals(RingMatcher.rank("r08"), RingMatcher.RANK_STRONG);
     }
+
+    @Test
+    public void connectedRingNameMatchesItsKeyboardDevice() {
+        // BLE 이름과 HID 입력 장치 이름이 조금 달라도 같은 반지로 본다.
+        assertTrue(RingMatcher.sameName("R08-1234", "R08 Keyboard"));
+        assertTrue(RingMatcher.sameName("R08_1A2B", "r08"));
+        assertTrue(RingMatcher.sameName("QRing 2", "QRing Keyboard"));
+        assertFalse(RingMatcher.sameName("R08", "Rokid Glasses Keyboard"));
+        assertFalse(RingMatcher.sameName(null, "R08"));
+        assertFalse(RingMatcher.sameName("", "R08"));
+        // 쓸모없이 짧은 이름으로는 아무거나 맞추지 않는다.
+        assertFalse(RingMatcher.sameName("R8", "R08 Keyboard"));
+    }
 }

@@ -2,6 +2,7 @@ package com.balni.r08ring;
 
 import com.balni.r08ring.core.ExtraList;
 import com.balni.r08ring.core.FocusNavigator;
+import com.balni.r08ring.core.HudItem;
 import com.balni.r08ring.core.HudLayout;
 import com.balni.r08ring.core.HudModel;
 import com.balni.r08ring.core.HudScene;
@@ -12,6 +13,8 @@ import org.junit.Test;
 import java.util.List;
 
 import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertFalse;
+import static org.junit.Assert.assertNotNull;
 import static org.junit.Assert.assertTrue;
 
 /** 포커스 이동/스크롤 시뮬레이션: 목록 13줄을 끝까지 내려도 포커스가 화면 안에 남는지 확인. */
@@ -86,6 +89,41 @@ public class FocusNavigatorTest {
         }
         assertEquals(0, scrollTop);
         assertEquals(HudLayout.PREFIX_LIST + "0", focus);
+    }
+
+    /**
+     * 접근성이 꺼져 '접근성 켜기' 버튼이 뜬 메인 화면: 연결 → 아래로 이동하면
+     * 정확히 그 버튼으로 커서가 가고, 위로 가면 연결로 돌아온다.
+     */
+    @Test
+    public void accessibilityPromptSitsRightBelowConnect() {
+        HudModel model = new HudModel();
+        model.screen = HudModel.Screen.MAIN;
+        model.accessibilityPrompt = true;
+        model.focusAction = HudLayout.ACTION_CONNECT;
+        HudScene scene = HudLayout.build(model, 480, 640, metrics);
+
+        assertEquals("연결 바로 뒤가 접근성 버튼이어야 함",
+                1, scene.focusIndexOf(HudLayout.ACTION_ACCESSIBILITY));
+        assertEquals(0, scene.focusIndexOf(HudLayout.ACTION_CONNECT));
+
+        FocusNavigator.Move down = FocusNavigator.next(scene, HudLayout.ACTION_CONNECT, true, 0);
+        assertEquals(HudLayout.ACTION_ACCESSIBILITY, down.focusAction);
+        assertEquals(0, down.scrollTop);
+
+        HudModel moved = new HudModel();
+        moved.screen = HudModel.Screen.MAIN;
+        moved.accessibilityPrompt = true;
+        moved.focusAction = down.focusAction;
+        HudScene afterMove = HudLayout.build(moved, 480, 640, metrics);
+        HudItem box = afterMove.find(HudLayout.ID_ACCESS_BOX);
+        assertNotNull(box);
+        assertTrue("커서가 온 접근성 버튼이 포커스로 그려져야 함", box.focused);
+        HudItem connect = afterMove.find(HudLayout.ID_CONNECT_BOX);
+        assertFalse("연결 버튼은 포커스가 빠져야 함", connect.focused);
+
+        FocusNavigator.Move up = FocusNavigator.next(afterMove, HudLayout.ACTION_ACCESSIBILITY, false, 0);
+        assertEquals(HudLayout.ACTION_CONNECT, up.focusAction);
     }
 
     @Test

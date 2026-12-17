@@ -21,6 +21,7 @@ import android.widget.Toast;
 
 import com.balni.r08ring.ble.RingBle;
 import com.balni.r08ring.ble.RingHub;
+import com.balni.r08ring.ble.RingMatcher;
 import com.balni.r08ring.core.ExtraList;
 import com.balni.r08ring.core.FocusNavigator;
 import com.balni.r08ring.core.GestureRouter;
@@ -31,6 +32,7 @@ import com.balni.r08ring.core.HudScene;
 import com.balni.r08ring.core.RingAction;
 import com.balni.r08ring.core.RingSettings;
 import com.balni.r08ring.core.TextMetrics;
+import com.balni.r08ring.input.KeyMap;
 import com.balni.r08ring.service.RingA11yService;
 import com.balni.r08ring.service.RingActions;
 import com.balni.r08ring.service.RingKeepAliveService;
@@ -39,7 +41,6 @@ import java.util.ArrayList;
 import java.util.Collections;
 import java.util.HashMap;
 import java.util.List;
-import java.util.Locale;
 import java.util.Map;
 
 /** 안경 화면 한 장으로 조작하는 메인 화면. */
@@ -448,15 +449,90 @@ public final class MainActivity extends Activity implements HudView.Listener, Ri
 
     // ------------------------------------------------------------ 키 입력
 
+    /**
+     * 키 하나를 앱 화면 안에서 다룬다.
+     *
+     * <p>예전에는 "반지로 보이는 기기"에서 온 키만 받아서, ① 반지가 HID 키보드로 다시 붙어
+     * 이름이 달라지면 미디어 키가 시스템으로 새어 <b>음악이 재생</b>되고, ② 안경 다리
+     * 터치패드의 방향 키는 아예 무시되어 <b>커서가 움직이지 않았다</b>. 지금은</p>
+     * <ul>
+     *   <li>반지(이름 기준 넓은 판별 + BLE 로 붙은 이름 대조)에서 온 키 → 탭·콤보·홀드 규칙,</li>
+     *   <li>방향/선택/뒤로 키 → 기기와 상관없이 커서 이동·선택·뒤로가기,</li>
+     *   <li>그 밖의 미디어 키 → 기기와 상관없이 탭·스와이프로만 처리(시스템으로 넘기지 않음)</li>
+     * </ul>
+     * 으로 처리한다. 앱 화면 안에서는 반지/다리 키로 음악이 재생되거나 볼륨이 바뀌지 않는다.
+     */
     @Override
     public boolean dispatchKeyEvent(KeyEvent event) {
+        if (event == null) {
+            return super.dispatchKeyEvent(event);
+        }
         int code = event.getKeyCode();
-        if (isMappedKey(code) && (isRingDevice(event.getDevice()) || event.getDevice() == null)) {
+        if (!KeyMap.isMappedKey(code)) {
+            return super.dispatchKeyEvent(event);
+        }
+        boolean ringInput = isRingInput(event.getDevice()) || event.getDevice() == null;
+        if (ringInput) {
+            // 반지(또는 출처를 알 수 없는 입력)는 1~4터치·콤보·홀드 규칙을 그대로 쓴다.
             if (handleRingKey(event)) {
                 return true;
             }
+            return super.dispatchKeyEvent(event);
+        }
+        if (KeyMap.isNavKey(code)) {
+            handleNavKey(event);
+            return true;
+        }
+        if (KeyMap.isMediaKey(code)) {
+            // 반지가 아닌 기기(안경 다리 버튼·미디어 리모컨)의 미디어 키도 재생으로 새지 않게
+            // 탭·스와이프로 해석한다.
+            handleRingKey(event);
+            return true;
+        }
+        if (KeyMap.isTapKey(code) || KeyMap.isSwipeUpKey(code) || KeyMap.isSwipeDownKey(code)) {
+            if (KeyMap.isVolumeOrPageKey(code)) {
+                // 볼륨·페이지 키는 반지로 판별되지 않았으면 시스템에 그대로 둔다.
+                return super.dispatchKeyEvent(event);
+            }
+            handleRingKey(event);
+            return true;
         }
         return super.dispatchKeyEvent(event);
+    }
+
+    /**
+     * 방향·선택·뒤로 키를 앱 화면 안의 커서로 바꾼다. 앱이 앞에 있을 때는 언제나
+     * 포커스가 실제로 움직이도록 즉시 {@link #render()} 까지 부른다.
+     */
+    private void handleNavKey(KeyEvent event) {
+        if (event.getAction() == KeyEvent.ACTION_UP || event.getAction() == KeyEvent.ACTION_MULTIPLE) {
+            return;
+        }
+        if (event.getAction() != KeyEvent.ACTION_DOWN || event.getRepeatCount() > 0) {
+            return;
+        }
+        switch (KeyMap.navCommand(event.getKeyCode())) {
+            case KeyMap.CMD_FORWARD:
+                moveFocus(true);
+                break;
+            case KeyMap.CMD_BACKWARD:
+                moveFocus(false);
+                break;
+            case KeyMap.CMD_ACTIVATE:
+                activateFocused();
+                break;
+            case KeyMap.CMD_BACK:
+                goBack();
+                break;
+            default:
+                break;
+        }
+    }
+
+    /** 안경 다리 터치패드 스와이프 — 다음/이전 항목으로 커서를 옮긴다. */
+    @Override
+    public void onHudSwipe(boolean forward) {
+        moveFocus(forward);
     }
 
     private boolean handleRingKey(KeyEvent event) {
@@ -482,9 +558,9 @@ public final class MainActivity extends Activity implements HudView.Listener, Ri
             goBack();
             return true;
         }
-        boolean tapKey = isTapKey(code);
-        boolean up = isSwipeUpKey(code);
-        boolean down = isSwipeDownKey(code);
+        boolean tapKey = KeyMap.isTapKey(code);
+        boolean up = KeyMap.isSwipeUpKey(code);
+        boolean down = KeyMap.isSwipeDownKey(code);
         if (!tapKey && !up && !down) {
             return false;
         }
@@ -738,55 +814,19 @@ public final class MainActivity extends Activity implements HudView.Listener, Ri
 
     // ------------------------------------------------------------ 키 분류
 
-    private static boolean isRingDevice(InputDevice device) {
+    /**
+     * 반지에서 온 입력인지. 이름이 R08 만이 아니라 SR08·QRing·Colmi 등이거나
+     * ('SMART RING' 같은 낱말 함정은 RingMatcher 가 걸러 낸다), BLE 로 붙은 반지 이름과
+     * 같은 HID 키보드 장치면 반지로 본다.
+     */
+    private boolean isRingInput(InputDevice device) {
         if (device == null || device.getName() == null) {
             return false;
         }
-        String upper = device.getName().toUpperCase(Locale.US);
-        return upper.contains("R08") || upper.contains("SMART RING");
-    }
-
-    private static boolean isTapKey(int code) {
-        switch (code) {
-            case KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE:
-            case KeyEvent.KEYCODE_MEDIA_PLAY:
-            case KeyEvent.KEYCODE_MEDIA_PAUSE:
-            case KeyEvent.KEYCODE_ENTER:
-            case KeyEvent.KEYCODE_DPAD_CENTER:
-            case KeyEvent.KEYCODE_SPACE:
-                return true;
-            default:
-                return false;
+        String name = device.getName();
+        if (RingMatcher.looksLikeRingName(name)) {
+            return true;
         }
-    }
-
-    private static boolean isSwipeUpKey(int code) {
-        switch (code) {
-            case KeyEvent.KEYCODE_MEDIA_PREVIOUS:
-            case KeyEvent.KEYCODE_DPAD_UP:
-            case KeyEvent.KEYCODE_PAGE_UP:
-            case KeyEvent.KEYCODE_VOLUME_UP:
-                return true;
-            default:
-                return false;
-        }
-    }
-
-    private static boolean isSwipeDownKey(int code) {
-        switch (code) {
-            case KeyEvent.KEYCODE_MEDIA_NEXT:
-            case KeyEvent.KEYCODE_DPAD_DOWN:
-            case KeyEvent.KEYCODE_DPAD_RIGHT:
-            case KeyEvent.KEYCODE_PAGE_DOWN:
-            case KeyEvent.KEYCODE_VOLUME_DOWN:
-                return true;
-            default:
-                return false;
-        }
-    }
-
-    private static boolean isMappedKey(int code) {
-        return isTapKey(code) || isSwipeUpKey(code) || isSwipeDownKey(code)
-                || code == KeyEvent.KEYCODE_BACK || code == KeyEvent.KEYCODE_ESCAPE;
+        return hub != null && RingMatcher.sameName(name, hub.deviceName());
     }
 }

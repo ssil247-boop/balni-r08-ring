@@ -256,6 +256,32 @@ public class HudLayoutTest {
         }
     }
 
+    /**
+     * 커서 강조는 상자에만 그려지므로, 포커스 가능한 항목마다 같은 동작을 가진 상자가 있어야
+     * 한다. '접근성 켜기' 버튼도 포커스를 받으면 focused 로 그려지는지 확인한다.
+     */
+    @Test
+    public void accessibilityButtonShowsFocusWhenTheCursorMovesToIt() {
+        HudModel model = needsAccessibility();
+        model.focusAction = HudLayout.ACTION_ACCESSIBILITY;
+        HudScene scene = HudLayout.build(model, 480, 640, metrics);
+        HudItem access = scene.find(HudLayout.ID_ACCESS_BOX);
+        HudItem connect = scene.find(HudLayout.ID_CONNECT_BOX);
+        assertTrue("커서가 온 접근성 버튼은 포커스로 그려져야 함", access.focused);
+        assertFalse("연결 버튼은 포커스가 빠져야 함", connect.focused);
+
+        for (HudItem focusable : scene.focusables) {
+            boolean hasBox = false;
+            for (HudItem item : scene.items) {
+                if (item.kind == HudItem.BOX && focusable.action.equals(item.action)) {
+                    hasBox = true;
+                    break;
+                }
+            }
+            assertTrue("포커스 항목에 대응하는 상자가 없음: " + focusable.action, hasBox);
+        }
+    }
+
     @Test
     public void messageLineIsTappableWhenItOffersSettings() {
         HudScene scene = HudLayout.build(needsAccessibility(), 480, 640, metrics);

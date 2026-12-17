@@ -1,5 +1,31 @@
 # 변경 기록
 
+## 1.2 (2026-12-17)
+
+사용자 보고 두 가지를 고친 버전 — **"접근성 켜기로 커서가 안 움직여"**, **"반지 누르니 음악 재생돼"**.
+
+### 커서 이동 (안경 다리 터치패드)
+- **방향·선택·뒤로 키를 기기와 무관하게 처리**: 예전에는 `dispatchKeyEvent` 가 "반지로 이름이 확인된 기기"에서 온 키만 받아서, 반지가 붙기 전 안경 다리 터치패드/버튼(`DPAD_UP/DOWN/LEFT/RIGHT/CENTER`, `ENTER`, `BACK`, `ESCAPE`)이 모두 무시되어 **커서가 움직이지 않았다**. 이제 이 키들은 `InputDevice` 와 상관없이 앱 화면 안에서 `moveFocus()` · `activateFocused()` · `goBack()` 으로 처리하고 즉시 `render()` 한다.
+- **`DPAD_LEFT` 를 위로 쓸기로 추가**: 로키드 글래스 다리의 '뒤로 쓸기'가 `DPAD_LEFT` 로 들어온다.
+- **템플 터치 스와이프**: `HudView` 가 `ACTION_DOWN → MOVE → UP` 드래그(36px 임계)와 `onGenericMotionEvent` 의 `AXIS_VSCROLL`·`AXIS_HSCROLL` 스크롤을 모두 읽어 위/아래=이전/다음 항목으로 커서를 옮기고, 움직이지 않고 떼면 기존 탭 동작을 실행한다.
+
+### 미디어 키 누출 (음악 재생)
+- **반지 이름 판별 확장**: `R08`/`SMART RING` 두 낱말만 보던 것을 `RingMatcher`(SR08 · QRing · Colmi · SMARTRING · RINGCON · RINGFIT, `SPRING`·`EARRING` 같은 낱말 함정 제외) 기준으로 바꿨다. `RingA11yService.onKeyEvent` 도 같은 기준을 쓴다.
+- **BLE 이름과 HID 장치 이름 대조**(`RingMatcher.sameName`): 반지가 HID 키보드로 다시 붙어 장치 이름이 달라도("R08-1234" ↔ "R08 Keyboard") 반지 입력으로 인식한다.
+- **앱 화면 안에서는 기기 이름과 상관없이 미디어 키 소비**: `MEDIA_PLAY_PAUSE`·`MEDIA_NEXT`·`MEDIA_PREVIOUS`·`ENTER`·`DPAD_*` 는 반지로 판별되지 않은 기기(다리 버튼·리모컨)에서 와도 탭/스와이프로만 해석하고 시스템(음악·곡 넘김)으로 넘기지 않는다. 볼륨·페이지 키만 반지가 아닌 기기일 때 시스템에 양보한다.
+- 키 분류를 `input/KeyMap` 한 곳으로 모아 화면(Activity)과 접근성 서비스가 같은 규칙을 쓰게 했다.
+
+### 포커스 강조
+- `ID_ACCESS_BOX`: 평소 어두운 주황(`#2E2410` + `#FFC46B` 2.5px) → **커서가 오면 `#4A3814` + `#FFE082` 4.5px**, 글자도 흰색.
+- `ID_CONNECT_BOX`·`ID_GUIDE_BOX`: 평소 `#1C7A46` + `#39D98A` 2.5px → **커서가 오면 `#249658` + 흰색 4.5px**.
+- 포커스된 상자 왼쪽에 **흰 세로 막대**를 그려 커서 위치를 한눈에 알 수 있게 했다.
+- 미리보기 그림도 같은 색·두께로 그리도록 `tools/hud/VerifyHud.java` 를 맞췄다(`docs/preview_accessibility_focus_480x640.png`).
+
+### 검증
+- 단위 테스트 **77개 통과** (기존 60 + `KeyMapTest` 6, `SwipeInputTest` 8, `FocusNavigatorTest` 접근성 버튼 이동 1, `HudLayoutTest` 포커스 상자 1, `RingMatcherTest` 이름 대조 1)
+- HUD 480×640·480×480 **30개 화면 조합** → 글자 겹침 0건 / 화면 밖 0건
+- 릴리스 APK `versionCode 3` / `versionName 1.2`, v1.0·1.1 과 같은 debug 키(인증서 SHA-256 `e1044484…a8462`)로 서명 — 덮어쓰기 설치 가능
+
 ## 1.1 (2026-12-17)
 
 사용자 보고 두 가지를 고친 버전 — **"반지앱 실행시 연결오류"**, **"반지찾는 중 나오구 연결오류"**.

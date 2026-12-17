@@ -85,6 +85,48 @@ public final class RingMatcher {
         return controlServiceAdvertised || looksLikeRingName(name);
     }
 
+    /**
+     * BLE 로 연결된 반지 이름과 안드로이드 입력 장치(InputDevice) 이름이 사실상 같은지.
+     *
+     * <p>HID 키보드로 다시 붙은 반지는 BLE 이름("R08-1234" 등)과 입력 장치 이름
+     * ("R08 Keyboard" 등)이 조금 다르다. 대소문자·공백·구두점을 지우고 한쪽이 다른 쪽을
+     * 품고 있으면 같은 기기로 본다.</p>
+     */
+    public static boolean sameName(String a, String b) {
+        String left = normalize(a);
+        String right = normalize(b);
+        if (left.length() < 3 || right.length() < 3) {
+            return false;
+        }
+        if (left.equals(right) || left.contains(right) || right.contains(left)) {
+            return true;
+        }
+        // "R08-1234" 와 "R08 Keyboard" 처럼 앞부분만 같은 경우는 낱말 단위로 본다.
+        for (String token : tokens(a)) {
+            if (token.length() < 3) {
+                continue;
+            }
+            for (String other : tokens(b)) {
+                if (token.equals(other)) {
+                    return true;
+                }
+            }
+        }
+        return false;
+    }
+
+    /** 이름을 구두점·공백으로 나눈 낱말들(대문자). */
+    private static String[] tokens(String name) {
+        String upper = name == null ? "" : name.toUpperCase(Locale.US);
+        StringBuilder builder = new StringBuilder(upper.length());
+        for (int i = 0; i < upper.length(); i++) {
+            char ch = upper.charAt(i);
+            builder.append(Character.isLetterOrDigit(ch) ? ch : ' ');
+        }
+        String trimmed = builder.toString().trim();
+        return trimmed.isEmpty() ? new String[0] : trimmed.split("\\s+");
+    }
+
     static String normalize(String name) {
         if (name == null) {
             return "";

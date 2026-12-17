@@ -119,6 +119,11 @@ public final class RingHub implements RingBle.Listener {
         return detail;
     }
 
+    /** BLE 로 붙은(또는 붙으려는) 반지 이름 — HID 키 입력 장치 이름과 대조할 때 쓴다. */
+    public String deviceName() {
+        return ble.deviceName();
+    }
+
     public String healthText() {
         return healthText;
     }

@@ -38,6 +38,7 @@ GUIDE/480x480                글자  5개 · 겹침 0 · 넘침 0 · 화면밖 0
 미리보기 저장: docs/preview_error_480x640.png
 미리보기 저장: docs/preview_accessibility_480x640.png
 미리보기 저장: docs/preview_accessibility_480x480.png
+미리보기 저장: docs/preview_accessibility_focus_480x640.png
 미리보기 저장: docs/preview_options_480x640.png
 미리보기 저장: docs/preview_extras_480x640.png
 미리보기 저장: docs/preview_apps_480x640.png

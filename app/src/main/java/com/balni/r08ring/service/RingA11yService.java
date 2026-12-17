@@ -13,11 +13,12 @@ import android.view.KeyEvent;
 import android.view.accessibility.AccessibilityEvent;
 
 import com.balni.r08ring.ble.RingHub;
+import com.balni.r08ring.ble.RingMatcher;
 import com.balni.r08ring.core.GestureRouter;
 import com.balni.r08ring.core.GuardPolicy;
 import com.balni.r08ring.core.RingSettings;
+import com.balni.r08ring.input.KeyMap;
 
-import java.util.Locale;
 
 /**
  * 반지 키를 받아 1~4터치·콤보·홀드로 해석하고, 안경 화면 조작으로 실행한다.
@@ -270,55 +271,34 @@ public final class RingA11yService extends AccessibilityService {
         if (name == null) {
             return false;
         }
-        String upper = name.toUpperCase(Locale.US);
-        return upper.contains("R08") || upper.contains("SMART RING");
+        // 이름이 R08 뿐 아니라 SR08·QRing·Colmi 등이면 반지다(RingMatcher). 여기서 놓치면
+        // 미디어 키가 시스템으로 새어 음악이 재생된다.
+        if (RingMatcher.looksLikeRingName(name)) {
+            return true;
+        }
+        // BLE 로 붙은 반지와 같은 이름의 HID 입력 장치도 반지다.
+        RingHub hub = RingHub.get(this);
+        return RingMatcher.sameName(name, hub.deviceName());
     }
 
     private boolean isTapKey(int keyCode) {
-        switch (keyCode) {
-            case KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE:
-            case KeyEvent.KEYCODE_MEDIA_PLAY:
-            case KeyEvent.KEYCODE_MEDIA_PAUSE:
-            case KeyEvent.KEYCODE_ENTER:
-            case KeyEvent.KEYCODE_DPAD_CENTER:
-            case KeyEvent.KEYCODE_SPACE:
-                return true;
-            default:
-                return false;
-        }
+        return KeyMap.isTapKey(keyCode);
     }
 
     private boolean isSwipeUpKey(int keyCode) {
-        switch (keyCode) {
-            case KeyEvent.KEYCODE_MEDIA_PREVIOUS:
-            case KeyEvent.KEYCODE_DPAD_UP:
-            case KeyEvent.KEYCODE_PAGE_UP:
-            case KeyEvent.KEYCODE_VOLUME_UP:
-                return true;
-            default:
-                return false;
-        }
+        return KeyMap.isSwipeUpKey(keyCode);
     }
 
     private boolean isSwipeDownKey(int keyCode) {
-        switch (keyCode) {
-            case KeyEvent.KEYCODE_MEDIA_NEXT:
-            case KeyEvent.KEYCODE_DPAD_DOWN:
-            case KeyEvent.KEYCODE_DPAD_RIGHT:
-            case KeyEvent.KEYCODE_PAGE_DOWN:
-            case KeyEvent.KEYCODE_VOLUME_DOWN:
-                return true;
-            default:
-                return false;
-        }
+        return KeyMap.isSwipeDownKey(keyCode);
     }
 
     private boolean isBackKey(int keyCode) {
-        return keyCode == KeyEvent.KEYCODE_BACK || keyCode == KeyEvent.KEYCODE_ESCAPE;
+        return KeyMap.isBackKey(keyCode);
     }
 
     private boolean isMapped(int keyCode) {
-        return isTapKey(keyCode) || isSwipeUpKey(keyCode) || isSwipeDownKey(keyCode) || isBackKey(keyCode);
+        return KeyMap.isMappedKey(keyCode);
     }
 
     private boolean isScreenOn() {

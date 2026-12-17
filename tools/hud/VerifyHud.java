@@ -37,6 +37,8 @@ public final class VerifyHud {
     private static Font baseFont;
     private static final FontRenderContext FRC = new FontRenderContext(null, true, true);
     private static int failures = 0;
+    /** 지금 그리는 화면에서 '접근성 켜기' 버튼에 커서가 있는지. */
+    private static boolean accessFocused;
     private static final StringBuilder report = new StringBuilder();
 
     public static void main(String[] args) throws IOException {
@@ -158,6 +160,12 @@ public final class VerifyHud {
             if (name.startsWith("preview_accessibility")) {
                 draw(HudLayout.build(model, 480, 480, metrics), 480, 480,
                         new File(dir, "preview_accessibility_480x480.png"));
+                // 커서가 '접근성 켜기' 버튼으로 내려온 모습(1.2 포커스 강조)도 남긴다.
+                String before = model.focusAction;
+                model.focusAction = HudLayout.ACTION_ACCESSIBILITY;
+                draw(HudLayout.build(model, 480, 640, metrics), 480, 640,
+                        new File(dir, "preview_accessibility_focus_480x640.png"));
+                model.focusAction = before;
             }
         }
     }
@@ -170,6 +178,8 @@ public final class VerifyHud {
         g.setColor(new Color(0x0B0B0F));
         g.fillRect(0, 0, w, h);
 
+        HudItem accessBox = scene.find(HudLayout.ID_ACCESS_BOX);
+        accessFocused = accessBox != null && accessBox.focused;
         for (HudItem item : scene.items) {
             if (item.kind == HudItem.BOX) {
                 drawBox(g, item);
@@ -188,27 +198,27 @@ public final class VerifyHud {
         log("미리보기 저장: " + out.getPath());
     }
 
+    /** HudView.drawBox 와 같은 색·두께로 그린다(1.2 부터 포커스는 흰 테두리 + 왼쪽 막대). */
     private static void drawBox(Graphics2D g, HudItem item) {
         boolean pill = item.id == HudLayout.ID_MODE_PILL_BOX;
         boolean button = item.id == HudLayout.ID_CONNECT_BOX || item.id == HudLayout.ID_GUIDE_BOX;
         int radius = pill ? item.height() / 2 : Math.min(14, item.height() / 3);
         if (item.id == HudLayout.ID_ACCESS_BOX) {
-            g.setColor(new Color(0x2E2410));
+            g.setColor(new Color(item.focused ? 0x4A3814 : 0x2E2410));
             g.fillRoundRect(item.left, item.top, item.width(), item.height(), radius, radius);
-            g.setColor(new Color(0xFFC46B));
-            g.setStroke(new BasicStroke(2.5f));
+            g.setColor(new Color(item.focused ? 0xFFE082 : 0xFFC46B));
+            g.setStroke(new BasicStroke(item.focused ? 4.5f : 2.5f));
             g.drawRoundRect(item.left + 1, item.top + 1, item.width() - 2, item.height() - 2, radius, radius);
+            drawFocusBar(g, item);
             return;
         }
         if (button) {
-            boolean disconnect = item.id == HudLayout.ID_CONNECT_BOX && item.selected == false
-                    && item.bottom - item.top > 0 && item.height() >= 56;
-            Color fill = disconnect ? new Color(0x1C7A46) : new Color(0x1C7A46);
-            g.setColor(fill);
+            g.setColor(new Color(item.focused ? 0x249658 : 0x1C7A46));
             g.fillRoundRect(item.left, item.top, item.width(), item.height(), radius, radius);
-            g.setColor(new Color(0x39D98A));
-            g.setStroke(new BasicStroke(2.5f));
+            g.setColor(item.focused ? Color.WHITE : new Color(0x39D98A));
+            g.setStroke(new BasicStroke(item.focused ? 4.5f : 2.5f));
             g.drawRoundRect(item.left + 1, item.top + 1, item.width() - 2, item.height() - 2, radius, radius);
+            drawFocusBar(g, item);
             return;
         }
         if (pill) {
@@ -222,14 +232,32 @@ public final class VerifyHud {
         g.setColor(item.focused ? new Color(0x16281F) : new Color(0x15151B));
         g.fillRoundRect(item.left, item.top, item.width(), item.height(), radius, radius);
         if (item.focused) {
-            g.setColor(new Color(0x39D98A));
-            g.setStroke(new BasicStroke(2.5f));
+            g.setColor(Color.WHITE);
+            g.setStroke(new BasicStroke(4.5f));
             g.drawRoundRect(item.left + 1, item.top + 1, item.width() - 2, item.height() - 2, radius, radius);
+            drawFocusBar(g, item);
         } else if (item.selected) {
             g.setColor(new Color(0x2E6E4C));
             g.setStroke(new BasicStroke(1.6f));
             g.drawRoundRect(item.left + 1, item.top + 1, item.width() - 2, item.height() - 2, radius, radius);
         }
+    }
+
+    /** 포커스된 상자 왼쪽의 흰 세로 막대(커서 위치 표시). */
+    private static void drawFocusBar(Graphics2D g, HudItem item) {
+        if (!item.focused) {
+            return;
+        }
+        float barWidth = Math.max(4f, Math.min(7f, item.height() * 0.10f));
+        float inset = Math.max(3f, item.height() * 0.12f);
+        if (item.bottom - inset <= item.top + inset) {
+            return;
+        }
+        float cx = item.left + inset + barWidth / 2f;
+        g.setColor(Color.WHITE);
+        g.fillRoundRect(Math.round(cx - barWidth / 2f), Math.round(item.top + inset),
+                Math.round(barWidth), Math.round(item.bottom - item.top - inset * 2f),
+                Math.round(barWidth), Math.round(barWidth));
     }
 
     private static void drawText(Graphics2D g, HudItem item) {
@@ -256,8 +284,10 @@ public final class VerifyHud {
                 color = new Color(0x9A9AA6);
                 break;
             case HudLayout.ID_ALERT:
-            case HudLayout.ID_ACCESS_TEXT:
                 color = new Color(0xFFC46B);
+                break;
+            case HudLayout.ID_ACCESS_TEXT:
+                color = accessFocused ? Color.WHITE : new Color(0xFFC46B);
                 break;
             case HudLayout.ID_CONNECT_TEXT:
             case HudLayout.ID_GUIDE_TEXT:
