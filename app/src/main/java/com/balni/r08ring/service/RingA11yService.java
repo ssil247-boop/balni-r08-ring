@@ -242,25 +242,17 @@ public final class RingA11yService extends AccessibilityService {
 
     // ------------------------------------------------------------ 도우미
 
+    /**
+     * 우리 앱 화면이 지금 앞에 있는지.
+     *
+     * <p>예전에는 {@code getRunningAppProcesses()} 의 IMPORTANCE_FOREGROUND 로 판단했는데,
+     * {@code RingKeepAliveService}(포그라운드 서비스)와 이 접근성 서비스가 살아 있는 동안에는
+     * 앱을 나가도 프로세스 importance 가 FOREGROUND 로 남아 <b>항상 '앱 안'</b>으로 잘못 판정했다.
+     * 그래서 앱 밖(홈·다른 앱·화면 꺼짐)에서 반지 키가 전부 무시됐다.
+     * 이제 MainActivity 가 onResume/onPause/onDestroy 에서 알려 주는 값만 본다.</p>
+     */
     private boolean isOwnAppActive() {
-        android.app.ActivityManager manager =
-                (android.app.ActivityManager) getSystemService(Context.ACTIVITY_SERVICE);
-        if (manager == null) {
-            return false;
-        }
-        java.util.List<android.app.ActivityManager.RunningAppProcessInfo> processes =
-                manager.getRunningAppProcesses();
-        if (processes == null) {
-            return false;
-        }
-        String pkg = getPackageName();
-        for (android.app.ActivityManager.RunningAppProcessInfo process : processes) {
-            if (pkg.equals(process.processName)
-                    && process.importance == android.app.ActivityManager.RunningAppProcessInfo.IMPORTANCE_FOREGROUND) {
-                return true;
-            }
-        }
-        return false;
+        return RingHub.get(this).isMainForeground();
     }
 
     private boolean isRingDevice(InputDevice device) {

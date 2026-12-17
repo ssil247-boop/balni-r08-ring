@@ -123,6 +123,8 @@ public final class MainActivity extends Activity implements HudView.Listener, Ri
     @Override
     protected void onResume() {
         super.onResume();
+        // 앱 화면이 앞에 있으면 반지 키는 Activity 가 직접 다룬다(서비스는 양보).
+        hub.setMainForeground(true);
         hub.addObserver(this);
         router = new GestureRouter(hub.settings());
         // 설정에서 돌아오면 접근성 상태를 바로 다시 본다 — 켰으면 버튼이 사라지고 연결이 이어진다.
@@ -146,7 +148,17 @@ public final class MainActivity extends Activity implements HudView.Listener, Ri
     @Override
     protected void onPause() {
         super.onPause();
+        // 앱을 나가면(홈·다른 앱·화면 꺼짐) 서비스가 반지 키를 받아 24시간 동작한다.
+        hub.setMainForeground(false);
         hub.removeObserver(this);
+    }
+
+    @Override
+    protected void onDestroy() {
+        if (hub != null) {
+            hub.setMainForeground(false);
+        }
+        super.onDestroy();
     }
 
     // ------------------------------------------------------------ 그리기

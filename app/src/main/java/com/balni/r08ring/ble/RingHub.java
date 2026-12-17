@@ -2,6 +2,7 @@ package com.balni.r08ring.ble;
 
 import android.content.Context;
 
+import com.balni.r08ring.core.AppPresence;
 import com.balni.r08ring.core.HealthMetric;
 import com.balni.r08ring.core.RingSettings;
 import com.balni.r08ring.prefs.RingPrefs;
@@ -33,6 +34,8 @@ public final class RingHub implements RingBle.Listener {
     private final RingBle ble;
     private final RingSettings settings;
     private final List<Observer> observers = new CopyOnWriteArrayList<>();
+    /** 앱 화면이 앞에 있는지 — 포그라운드 서비스가 살아 있으면 프로세스 importance 로는 알 수 없다. */
+    private final AppPresence presence = new AppPresence();
 
     private RingBle.State state = RingBle.State.DISCONNECTED;
     private int battery = -1;
@@ -64,6 +67,21 @@ public final class RingHub implements RingBle.Listener {
 
     public RingPrefs prefs() {
         return prefs;
+    }
+
+    /**
+     * 앱 화면(MainActivity)이 앞에 있는지 알린다.
+     *
+     * <p>포그라운드 서비스({@code RingKeepAliveService})와 접근성 서비스가 살아 있는 동안에는 앱을
+     * 나가도 프로세스가 '포그라운드'로 남기 때문에, 화면이 앞에 있는지는 Activity 의 수명 주기가
+     * 직접 알려 줘야 정확하다. 이 값이 false 면 접근성 서비스가 반지 키를 직접 처리한다.</p>
+     */
+    public void setMainForeground(boolean value) {
+        presence.setMainForeground(value);
+    }
+
+    public boolean isMainForeground() {
+        return presence.isMainForeground();
     }
 
     public void saveSettings() {

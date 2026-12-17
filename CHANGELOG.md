@@ -38,9 +38,24 @@
 - 안드로이드 `org.json` 대신 필요한 만큼만 구현한 `FlatJson`(중첩 거부·길이 제한·깨진 줄 거부)을 두어
   순수 JVM 에서 파싱·패킷·라우팅을 그대로 테스트한다. `PhoneCallRoute`·`CallLog` 도 여기에 있다.
 
+### 긴급 수정 — 앱 밖에서 반지가 안 먹던 문제
+사용자 보고 — **"왜 스마트링앱안에서만 반지가 작동하지. 항상 스마트링이 작동해야지. 24시간 앱 밖에서도"**.
+
+- **원인**: `RingA11yService.isOwnAppActive()` 가 `ActivityManager.getRunningAppProcesses()` 의
+  `IMPORTANCE_FOREGROUND` 를 봤다. `RingKeepAliveService`(포그라운드 서비스)와 접근성 서비스가
+  살아 있는 동안에는 앱을 나가도 프로세스 importance 가 FOREGROUND 로 남아 **항상 '앱 안'으로 잘못 판정**,
+  `onKeyEvent()` 가 앱 밖에서 온 반지 키를 전부 무시(`return false`)했다.
+- **수정**: 화면이 앞에 있는지는 Activity 의 수명 주기가 직접 알린다 — `core/AppPresence`
+  (`volatile boolean mainForeground`)를 두고 `MainActivity.onResume()` → `true`,
+  `onPause()`·`onDestroy()` → `false`. `RingHub.setMainForeground()/isMainForeground()` 가 이 값을
+  들고 있고, `RingA11yService.isOwnAppActive()` 는 `RingHub.get(this).isMainForeground()` 만 본다.
+  이제 홈·다른 앱·화면 꺼짐 어디서든 접근성 서비스가 반지 키를 받아 24시간 동작한다.
+- 회귀 테스트 `AppPresenceTest` 4개: 처음엔 백그라운드, onResume 이면 Activity 담당, 앱을 나가면 다시
+  백그라운드(포그라운드 서비스가 살아 있어도), 판정은 언제나 `!mainForeground`.
+
 ### 검증
-- 단위 테스트 **131개 전부 통과** — `:spp` 27개(JSON 쓰기/읽기·깨진 줄·버전, 패킷 종류별 필드,
-  폰 라우팅, 호출 기록 문구), `:app` 104개(1.3 의 97 + `PicklePlanTest` 7 — 반지→폰→결과 회신 흐름 포함).
+- 단위 테스트 **135개 전부 통과** — `:spp` 27개(JSON 쓰기/읽기·깨진 줄·버전, 패킷 종류별 필드,
+  폰 라우팅, 호출 기록 문구), `:app` 108개(1.3 의 97 + `PicklePlanTest` 7 + `AppPresenceTest` 4).
 - 릴리스 APK 두 개 모두 1.0~1.3 과 같은 debug 키(인증서 SHA-256 `e1044484…a8462`):
   `balni-r08-ring-1.4.apk`(versionCode 5 / 1.4), `balni-r08-phone-bridge-1.4.apk`(versionCode 1 / 1.4).
 
