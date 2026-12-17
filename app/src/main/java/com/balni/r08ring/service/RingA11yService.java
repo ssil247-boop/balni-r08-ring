@@ -154,7 +154,8 @@ public final class RingA11yService extends AccessibilityService {
         }
         // 손가락이 떼지며 같은 키가 한 번 더 오거나(UP 직후 60ms 안), UP 없이 같은 DOWN 이
         // 또 오면 한 번의 누름으로 본다. 두 번째 입력이 '2터치'·'반대 스와이프'로 새는 것을 막는다.
-        if (keyDebounce.reject(keyCode, event.getAction() == KeyEvent.ACTION_UP, now)) {
+        // 우리가 다루지 않는 키는 건드리지 않고 그대로 시스템에 넘긴다.
+        if (isMapped(keyCode) && keyDebounce.reject(keyCode, event.getAction() == KeyEvent.ACTION_UP, now)) {
             return true;
         }
         if (event.getAction() == KeyEvent.ACTION_DOWN) {
