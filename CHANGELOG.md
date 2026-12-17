@@ -1,5 +1,66 @@
 # 변경 기록
 
+## 1.9 (2026-12-17)
+
+사용자 요청 — **"사설앱이잖아. Github에 rokid nexus 앱 오픈소스 있을거야. 그런것도 참고해."**
+로키드 안경 OS(YodaOS)가 앱을 나가거나 다리를 접을 때 서드파티 앱을 `force-stop` 하고 접근성을 꺼 버리는 문제를,
+`Anezium/R08-Access-Bridge`·`Anezium/Rokid-Nexus` 의 오픈소스 방식(로컬 ADB 루프백 + 셸 접근성 워치독)을
+참고해 해결했습니다. 두 저장소 모두 **Apache License 2.0** 이며 출처·참고 범위를 `NOTICE` 에 적었습니다.
+
+### 1. 셸 워치독 — `core/SelfArmPlan`
+- **1초마다** 접근성을 확인해 꺼져 있으면 다시 켜는 셸 스크립트 `balni-a11y-watchdog.sh` 를 만듭니다.
+  - `/data/local/tmp/balni-a11y-watchdog.sh` 에 설치, PID·버전·하트비트·로그(64KB 회전) 파일을 같은 곳에 둡니다.
+  - `settings get secure accessibility_enabled` / `enabled_accessibility_services` 로 우리 서비스
+    (`com.balni.r08ring/com.balni.r08ring.service.RingA11yService`, 짧은 이름도)가 켜져 있는지 보고
+    아니면 `settings put secure` 로 다시 켭니다.
+  - 앱 프로세스(`pidof com.balni.r08ring`)가 없으면 **서비스 목록에서 잠깐 뺐다가 다시 넣어** 시스템이 서비스를
+    다시 바인딩하게 하고, DUMP 권한으로 막힌 투명 `WakeActivity` 를 `am start` 해 force-stop 표시를 지우고
+    앱·`RingKeepAliveService` 를 깨웁니다.
+  - 이미 감시기가 돌고 있으면 새로 뜬 쪽이 물러나고(PID 파일의 하나만 유지), `start/stop/restart/status/repair` 를 지원합니다.
+- 부트스트랩 명령: 스크립트 base64 푸시 → `chmod 755` → `pm grant com.balni.r08ring android.permission.WRITE_SECURE_SETTINGS`
+  → `settings put global adb_allowed_connection_time 0` → `setprop persist.adb.tcp.port 5555` → `sh … start` → `sh … status` → 완료 표시.
+- `status` 출력(key=value) 파서, 하트비트 **15초** TTL 건강 판정, 재무장 필요 판단(`shouldRearm`),
+  오류 코드(연결 거부·키 미허용·TLS 요구·시간 초과)를 짧은 안내와 진단 줄로 바꾸는 표를 순수 클래스로 두어 테스트합니다.
+
+### 2. 로컬 ADB 루프백 클라이언트 — `core/AdbProtocol`, `service/AdbLoopbackClient`, `service/SelfArmKey`
+- 안경 자신의 adbd(`127.0.0.1:5555`)에 CNXN → AUTH(토큰 RSA-SHA1 서명 → 공개키) → OPEN(`shell:sh`) → WRTE/OKAY 로
+  셸 명령을 보내고 출력을 모으는 최소 ADB 클라이언트를 외부 라이브러리 없이 Java 로 새로 썼습니다.
+  - 안드로이드 adb 전용 RSA 공개키 형식(524바이트: `modulus_size_words`·`n0inv`·`modulus`·`rr`·`exponent`)도 직접 만듭니다.
+  - 실패는 예외 대신 코드로: `refused`(USB 디버깅 꺼짐), `unauthorized`(키 미허용), `tls`(무선 디버깅 페어링 필요), `timeout`.
+  - 앱 전용 RSA-2048 ADB 키를 처음 한 번 만들어 개인 저장소(MODE_PRIVATE)에 보관합니다.
+- **한계(솔직히)**: `kadb` 같은 SPAKE2/TLS **무선 디버깅 자동 페어링은 넣지 않았습니다**(오프라인 빌드 환경에 의존성 없음).
+  이 버전은 안경 설정에서 USB 디버깅이 켜져 로컬 ADB 루프백이 열려 있고 키가 허용된 기기에서 버튼 한 번으로 동작합니다.
+  처음 연결 때 안경에 "USB 디버깅 허용" 확인이 뜨면 한 번 눌러 주세요. 페어링이 안 돼 있으면 버튼이 사유를 알려 줍니다.
+
+### 3. 자동 유지 실행기 — `service/SelfArmController`, `service/WakeActivity`
+- 부가기능 **맨 아래 진단 로그 위**에 **`접근성 자동 유지` (값 `Self-arm`)** 줄을 추가했습니다.
+  누르면 `접근성 자동 유지 설정 중…` → 로컬 ADB 로 부트스트랩 → `자동 유지 완료 — 워치독 pid NNN · N초 전`
+  (실패면 사유: `로컬 ADB 꺼짐 — USB 디버깅을 켜 주세요` / `ADB 허용 필요 — 안경 확인창을 눌러 주세요` 등).
+- `SelfArmController`: 한 번 성공하면 무장(`armed`)을 저장하고,
+  **`BootReceiver`**(재부팅 후 4초·30초·90초 재시도), **`RingA11yService.onServiceConnected()`**(2초 뒤 워치독 생존 확인),
+  **앱 실행**(`MainActivity.onResume`), **`RingKeepAliveService` 5초 감시에서 접근성 꺼짐 감지**(30초에 한 번 백업 재무장) 때
+  워치독이 살아 있는지 확인하고 죽어 있으면 다시 설치합니다. 이미 살아 있으면 조용히 넘어갑니다.
+- 성공하면 앱에 생긴 `WRITE_SECURE_SETTINGS` 권한으로 USB 디버깅을 켜 두고(`Settings.Global.ADB_ENABLED`) 무선 디버깅 키 만료를 끕니다.
+- `WakeActivity`: `Theme.NoDisplay`, `exported="true"` + `android:permission="android.permission.DUMP"` (셸만 열 수 있음 — R08 `RecoveryActivity` 방식),
+  `RingKeepAliveService.restartIfWanted(this)` 후 바로 `finish()`.
+- 매니페스트에 `WRITE_SECURE_SETTINGS` 권한 선언을 추가했습니다(`pm grant` 가 통하려면 선언이 필요).
+- 진단 로그(`RingDiagLog`)에 `자동유지 워치독 시작 · 워치독 pid …` / `자동유지 실패 — …` 를 남깁니다(같은 문구는 반복하지 않음).
+
+### 4. 테스트·검증
+- 단위 테스트 합계 **258개**(`:app` 231 + `:spp` 27) 전부 통과.
+  - 신규 `SelfArmPlanTest` 16 (스크립트 1초 폴링·접근성 재켜기·재바인딩·웨이크 Activity, base64 왕복, 부트스트랩 명령 순서와 `pm grant`, 상태 파싱·null·깨진 출력,
+    하트비트 15초 경계, 재무장 판정, 시작 줄·완료 표시, 오류 코드 안내, 성공 문구).
+  - 신규 `AdbProtocolTest` 8 (명령 4문자 코드, 체크섬, 헤더·magic 검증, RSA-SHA1 서명 검증, adb 공개키 524바이트 구조의 n0inv·rr·exponent, 공개키 텍스트·NUL 페이로드).
+  - `ManifestTest` +2 (`WRITE_SECURE_SETTINGS` 선언, `WakeActivity` exported/DUMP/NoDisplay/noHistory/excludeFromRecents).
+  - `ServiceWiringTest` +5 (부가기능 줄 위치, MainActivity 실행·결과 표시, BootReceiver·접근성 서비스·감시 서비스 연결, 컨트롤러 로그·지연 재시도, WakeActivity·키 저장소).
+  - `RingSettingsTest`: 부가기능 16줄, `Self-arm` 줄이 진단 로그 바로 위.
+- 스트레스 시뮬레이션 **195가지** (기존 177 + 자동유지 18), 실패 0건.
+- HUD 실제 한글 폰트 **17화면 × 2크기 = 34조합** 글자 겹침 0건 / 화면 밖 0건 — 부가기능 맨 아래 `접근성 자동 유지 / Self-arm` 화면과 완료 안내 포함(`docs/preview_extras_end_480x640.png`).
+
+### 배포
+- `versionCode 10` / `versionName 1.9`, release APK 는 이전과 같은 debug 키로 서명(덮어쓰기 설치 가능).
+- `main` 푸시, `apk-latest` 릴리스 교체(`balni-r08-ring-1.9.apk`, `balni-r08-phone-bridge-1.4.apk`, `sha256.txt`).
+
 ## 1.8 (2026-12-17)
 
 사용자 보고 — **"앱에서 나오면 접근성이 꺼져."** (로키드 안경에서 홈으로 나가거나 다른 앱을 띄우면

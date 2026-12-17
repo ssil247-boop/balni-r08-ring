@@ -14,11 +14,42 @@ Copyright 2026 성실 (@seongsil5)
   - Rokid 글래스 어시스턴트(1.28+) 바인더 트랜잭션 코드와 씬(scene) 명령 이름
   - 접근성 서비스로 반지 키를 안경 조작으로 바꾸는 방식과 탭 시퀀스 인식 개념
 
+  Balni 스마트링 1.9 (접근성 자동 유지 / Self-arm) 에서 참고·각색한 부분
+  - tools/r08-a11y-watchdog.sh — 1초 폴링 셸 접근성 워치독(settings put secure
+    enabled_accessibility_services, accessibility_enabled, PID·하트비트·로그 파일,
+    중복 감시기 퇴장, 로그 회전)의 구조. Balni 의 패키지·서비스 이름에 맞게 다시 썼으며
+    Balni 스크립트 머리에 출처 주석이 있습니다.
+  - SelfArmController.java — 부팅·접근성 서비스 연결·앱 실행 시 재무장하고, 로컬 ADB
+    루프백으로 스크립트를 밀어 넣고 pm grant 로 WRITE_SECURE_SETTINGS 를 주며
+    persist.adb.tcp.port 를 설정하는 절차.
+  - RecoveryActivity.java — force-stop 표시를 지우기 위해 DUMP 권한으로 막힌 투명 Activity 를
+    셸이 여는 방식 (Balni 의 service/WakeActivity).
+
+  Rokid Nexus
+  Copyright 2026 Anezium
+  https://github.com/Anezium/Rokid-Nexus
+  Apache License, Version 2.0
+
+포함해 사용한 부분 (1.9)
+  - glasses-hub/src/main/assets/rokid-nexus-a11y-watchdog.sh — 상태 확인 후 서비스 목록을
+    껐다 켜 재바인딩하고 settings put secure 로 접근성을 다시 켜는 방식.
+  - glasses-hub/src/main/java/com/anezium/rokidbus/glasses/AdbLoopbackClient.kt — CNXN → AUTH
+    → OPEN(shell:sh) → WRTE/OKAY 로 127.0.0.1:5555 에 셸 명령을 보내는 최소 ADB 클라이언트의
+    프로토콜 순서와 RSA 서명·adb 공개키 형식 참고 (Balni 의 core/AdbProtocol,
+    service/AdbLoopbackClient 에서 Java 로 새로 작성).
+
+  flyfishxu/Kadb (https://github.com/flyfishxu/Kadb, Apache License, Version 2.0)
+  - 코드를 포함하지 않았습니다. 로컬 ADB 루프백 패킷 형식(CNXN/AUTH/OPEN/WRTE/OKAY/CLSE)과
+    안드로이드 adb 공개키 구조(modulus_size_words·n0inv·modulus·rr·exponent)를 확인하는 데만
+    참고했습니다.
+
 이 앱의 나머지 코드(한국어 UI, HUD 레이아웃, 설정 모델, 테스트, 안내서)는
 새로 작성했으며 같은 Apache License 2.0 으로 배포합니다.
 
 서드파티 참고(코드 미사용)
   - MRziyi/Halo-Ring (AGPL-3.0) — 제스처·부가기능 구성 참고만 했고 코드는 사용하지 않았습니다.
+  - hacha/rokid-r08-wake — 로컬 ADB 루프백 자동 복구 기법의 원 출처(위 두 Anezium 저장소의 문서에
+    표기됨). Balni 는 Anezium 저장소를 통해 이 방식을 참고했습니다.
 
 Rokid, QRing, R08 은 각 회사의 상표입니다. 이 앱은 Rokid 또는 R08 제조사와 제휴하지 않은
 개인용 도구입니다.
